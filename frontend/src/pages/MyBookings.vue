@@ -26,12 +26,12 @@
               {{ b.cinemaName }} · {{ dayjs(b.showtimeStart).format('HH:mm DD/MM/YYYY') }}
             </p>
             <p class="text-xs text-gray-500">
-              {{ b.seats?.join(', ') }}  ·  {{ b.itemCount }} ghế
+              {{ b.seats?.map(s => s.seatCode ?? s).join(', ') }}  ·  {{ b.seats?.length ?? b.itemCount }} ghế
             </p>
           </div>
           <div class="text-right shrink-0">
             <span :class="['badge', statusBadge(b.status)]">{{ statusLabel(b.status) }}</span>
-            <p class="text-brand font-bold mt-1">{{ formatPrice(b.totalAmount) }}</p>
+            <p class="text-brand font-bold mt-1">{{ formatPrice(b.finalAmount ?? b.totalAmount ?? 0) }}</p>
           </div>
         </div>
 
@@ -90,9 +90,12 @@
 import { ref, watch, onMounted } from 'vue'
 import dayjs from 'dayjs'
 import { bookingApi } from '@/api/bookings'
-import Modal   from '@/components/common/Modal.vue'
-import Spinner from '@/components/common/Spinner.vue'
+import Modal          from '@/components/common/Modal.vue'
+import Spinner        from '@/components/common/Spinner.vue'
+import { useToast }   from '@/composables/useToast'
 import type { Booking, BookingStatus, PagedResponse } from '@/types'
+
+const toast = useToast()
 
 const bookings      = ref<Booking[]>([])
 const loading       = ref(true)
@@ -142,7 +145,10 @@ async function doCancel(): Promise<void> {
   try {
     await bookingApi.cancel(cancelTarget.value.bookingId)
     showCancelModal.value = false
+    toast.success('Đã hủy đặt vé thành công')
     loadPage(page.value)
+  } catch (e) {
+    toast.error((e as Error).message)
   } finally {
     cancelling.value = false
   }

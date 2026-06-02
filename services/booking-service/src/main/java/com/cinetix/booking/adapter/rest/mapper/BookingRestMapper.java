@@ -18,8 +18,10 @@ public class BookingRestMapper {
             .map(s -> SeatSelection.of(s.seatId().toString(), s.seatCode(),
                                        s.category(), s.price()))
             .toList();
+        long comboTotal = req.combos() == null ? 0L :
+            req.combos().stream().mapToLong(CreateBookingRequest.ComboItem::subtotal).sum();
         return new CreateBookingCommand(userId, req.showtimeId(), req.cinemaId(),
-            req.movieId(), selections, req.paymentMethod(), req.voucherCode());
+            req.movieId(), selections, req.paymentMethod(), req.voucherCode(), comboTotal);
     }
 
     public CreateBookingResponse toCreateResponse(BookingDetailDto dto) {
@@ -35,7 +37,7 @@ public class BookingRestMapper {
                 .toList();
         return new BookingDetailResponse(dto.bookingId(), dto.status(), dto.movieTitle(),
             dto.cinemaName(), dto.screenName(), dto.showtimeStart(), (List<BookingDetailResponse.SeatDetail>) seats,
-            dto.subtotal(), dto.discountAmount(), dto.finalAmount(), dto.currency(),
+            dto.subtotal(), dto.comboTotal(), dto.discountAmount(), dto.finalAmount(), dto.currency(),
             dto.voucherCode(), dto.paymentMethod(), dto.paymentUrl(),
             dto.qrCodes(), dto.createdAt(), dto.expiresAt());
     }

@@ -11,10 +11,12 @@ async function bootstrap(): Promise<void> {
   app.use(pinia)
   app.use(router)
 
+  // Mount first so the spinner in App.vue shows immediately while auth initializes.
+  // The router guard waits for auth.ready before checking authentication state.
+  app.mount('#app')
+
   const auth = useAuthStore()
   await auth.init()
-
-  app.mount('#app')
 }
 
 bootstrap()

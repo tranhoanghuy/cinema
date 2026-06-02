@@ -25,7 +25,7 @@ public class ShowtimeController {
     private final ShowtimeJpaRepository      showtimeRepo;
 
     @GetMapping("/{id}")
-    public ResponseEntity<ApiResponse<ShowtimeDto>> getById(@PathVariable UUID id) {
+    public ResponseEntity<ApiResponse<ShowtimeDto>> getById(@PathVariable("id") UUID id) {
         Showtime s = appService.getById(id);
         return ResponseEntity.ok(ApiResponse.success(toDto(s)));
     }
@@ -37,7 +37,7 @@ public class ShowtimeController {
     }
 
     @GetMapping("/{id}/seats")
-    public ResponseEntity<ApiResponse<List<SeatStatusDto>>> getSeatStatus(@PathVariable UUID id) {
+    public ResponseEntity<ApiResponse<List<SeatStatusDto>>> getSeatStatus(@PathVariable("id") UUID id) {
         List<SeatStatusEntry> seats = appService.getSeatStatus(id);
         return ResponseEntity.ok(ApiResponse.success(seats.stream().map(this::toSeatDto).toList()));
     }
@@ -59,7 +59,7 @@ public class ShowtimeController {
 
     @PatchMapping("/{id}/open-for-sale")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<String>> openForSale(@PathVariable UUID id) {
+    public ResponseEntity<ApiResponse<String>> openForSale(@PathVariable("id") UUID id) {
         appService.openForSale(id);
         return ResponseEntity.ok(ApiResponse.success("Showtime opened for sale"));
     }
@@ -68,7 +68,8 @@ public class ShowtimeController {
         return new ShowtimeDto(s.getId().toString(), s.getMovieId(), s.getCinemaId(),
             s.getMovieTitle(), s.getCinemaName(), s.getScreenName(), s.getFormat(),
             s.getStartTime(), s.getEndTime(), s.getStatus().name(),
-            s.getTotalSeats(), s.getAvailableSeats(), s.getBasePrice());
+            s.getTotalSeats(), s.getAvailableSeats(),
+            s.getBasePrice(), s.getVipPrice(), s.getCouplePrice());
     }
 
     private SeatStatusDto toSeatDto(SeatStatusEntry e) {
@@ -79,7 +80,8 @@ public class ShowtimeController {
     public record ShowtimeDto(String id, UUID movieId, UUID cinemaId,
                                String movieTitle, String cinemaName, String screenName,
                                String format, Instant startTime, Instant endTime,
-                               String status, int totalSeats, int availableSeats, long basePrice) {}
+                               String status, int totalSeats, int availableSeats,
+                               long basePrice, long vipPrice, long couplePrice) {}
 
     public record SeatStatusDto(UUID seatId, String seatCode, String category,
                                  String status, long unitPrice) {}

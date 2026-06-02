@@ -65,25 +65,45 @@
 
       <!-- Showtimes section -->
       <div v-if="movie" class="mt-10">
-        <h2 class="text-xl font-bold mb-6">Lịch chiếu</h2>
+        <h2 class="text-xl font-bold mb-4">Lịch chiếu</h2>
 
         <Spinner v-if="loadingShowtimes" />
-        <div v-else-if="groupedShowtimes.size" class="space-y-6">
-          <div v-for="[cinema, times] in groupedShowtimes" :key="cinema" class="card p-4">
-            <h3 class="font-semibold mb-3 text-brand">{{ cinema }}</h3>
-            <div class="flex flex-wrap gap-2">
-              <RouterLink
-                v-for="st in times"
-                :key="st.id"
-                :to="{ name: 'SeatSelection', params: { id: st.id } }"
-                class="px-4 py-2 rounded-lg border border-surface-border hover:border-brand hover:bg-brand/10 transition-all text-center"
-              >
-                <p class="font-semibold text-sm">{{ dayjs(st.startTime).format('HH:mm') }}</p>
-                <p class="text-xs text-gray-500 mt-0.5">{{ st.format }} · {{ st.availableSeats }} ghế</p>
-              </RouterLink>
+        <template v-else-if="availableDates.length">
+          <!-- Date tabs -->
+          <div class="flex gap-2 overflow-x-auto pb-1 mb-6 scrollbar-hide">
+            <button
+              v-for="date in availableDates"
+              :key="date"
+              @click="selectedDate = date"
+              :class="['shrink-0 px-4 py-2 rounded-lg text-sm font-medium transition-all',
+                       selectedDate === date
+                         ? 'bg-brand text-white'
+                         : 'bg-surface-card border border-surface-border text-gray-400 hover:border-gray-500']"
+            >
+              <span class="block font-semibold">{{ dayjs(date).format('DD/MM') }}</span>
+              <span class="block text-xs opacity-75">{{ dayjs(date).format('ddd') }}</span>
+            </button>
+          </div>
+
+          <!-- Showtimes grouped by cinema -->
+          <div v-if="groupedShowtimes.size" class="space-y-6">
+            <div v-for="[cinema, times] in groupedShowtimes" :key="cinema" class="card p-4">
+              <h3 class="font-semibold mb-3 text-brand">{{ cinema }}</h3>
+              <div class="flex flex-wrap gap-2">
+                <RouterLink
+                  v-for="st in times"
+                  :key="st.id"
+                  :to="{ name: 'SeatSelection', params: { id: st.id } }"
+                  class="px-4 py-2 rounded-lg border border-surface-border hover:border-brand hover:bg-brand/10 transition-all text-center"
+                >
+                  <p class="font-semibold text-sm">{{ dayjs(st.startTime).format('HH:mm') }}</p>
+                  <p class="text-xs text-gray-500 mt-0.5">{{ st.format }} · {{ st.availableSeats }} ghế</p>
+                </RouterLink>
+              </div>
             </div>
           </div>
-        </div>
+          <p v-else class="text-gray-500 py-4">Không có lịch chiếu nào cho ngày này.</p>
+        </template>
         <p v-else class="text-gray-500 py-4">Không có lịch chiếu nào.</p>
       </div>
     </div>
@@ -91,9 +111,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
+import 'dayjs/locale/vi'
+dayjs.locale('vi')
+
 import { movieApi }    from '@/api/movies'
 import { showtimeApi } from '@/api/showtimes'
 import Spinner from '@/components/common/Spinner.vue'
@@ -104,14 +127,29 @@ const movie            = ref<Movie | null>(null)
 const showtimes        = ref<Showtime[]>([])
 const loading          = ref(true)
 const loadingShowtimes = ref(true)
+const selectedDate     = ref('')
+
+const movieShowtimes = computed(() =>
+  showtimes.value.filter(st => st.movieId === movie.value?.id)
+)
+
+const availableDates = computed(() => {
+  const dates = new Set(movieShowtimes.value.map(st => dayjs(st.startTime).format('YYYY-MM-DD')))
+  return [...dates].sort()
+})
+
+watch(availableDates, dates => {
+  if (!selectedDate.value && dates.length) selectedDate.value = dates[0]
+}, { immediate: true })
 
 const groupedShowtimes = computed(() => {
   const map = new Map<string, Showtime[]>()
-  for (const st of showtimes.value) {
-    if (st.movieId !== movie.value?.id) continue
+  for (const st of movieShowtimes.value) {
+    if (selectedDate.value && dayjs(st.startTime).format('YYYY-MM-DD') !== selectedDate.value) continue
     if (!map.has(st.cinemaName)) map.set(st.cinemaName, [])
     map.get(st.cinemaName)!.push(st)
   }
+  map.forEach(times => times.sort((a, b) => dayjs(a.startTime).diff(dayjs(b.startTime))))
   return map
 })
 
@@ -127,3 +165,8 @@ onMounted(async () => {
   }
 })
 </script>
+
+<style scoped>
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+.scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+</style>

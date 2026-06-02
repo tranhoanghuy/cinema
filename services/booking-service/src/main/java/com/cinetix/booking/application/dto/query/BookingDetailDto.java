@@ -14,6 +14,7 @@ public record BookingDetailDto(
     Instant showtimeStart,
     List<SeatDto> seats,
     long subtotal,
+    long comboTotal,
     long discountAmount,
     long finalAmount,
     String currency,

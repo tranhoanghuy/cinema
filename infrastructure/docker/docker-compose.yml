@@ -64,7 +64,6 @@ services:
     ports:
       - "5672:5672"
       - "15672:15672"
-      - "61613:61613"
     networks:
       - cinetix-net
     healthcheck:
@@ -87,6 +86,7 @@ services:
       KC_HTTP_PORT:             8180
       KC_HOSTNAME_STRICT:       "false"
       KC_HTTP_ENABLED:          "true"
+      KC_HOSTNAME_URL:          http://localhost:8180
     ports:
       - "8180:8180"
     depends_on:
@@ -410,16 +410,28 @@ services:
     ports:
       - "8080:8080"
     depends_on:
-      - identity-service
-      - movie-service
-      - cinema-service
-      - showtime-service
-      - booking-service
-      - payment-service
-      - promotion-service
-      - ticket-service
-      - notification-service
-      - chat-service
+      redis:
+        condition: service_healthy
+      identity-service:
+        condition: service_started
+      movie-service:
+        condition: service_started
+      cinema-service:
+        condition: service_started
+      showtime-service:
+        condition: service_started
+      booking-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+      promotion-service:
+        condition: service_started
+      ticket-service:
+        condition: service_started
+      notification-service:
+        condition: service_started
+      chat-service:
+        condition: service_started
     networks:
       - cinetix-net
     restart: unless-stopped

@@ -27,7 +27,7 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          issuer-uri: ${KEYCLOAK_URL:http://localhost:8180}/realms/cinetix
+          jwk-set-uri: ${KEYCLOAK_URL:http://localhost:8180}/realms/cinetix/protocol/openid-connect/certs
 
 server:
   port: 8085

@@ -13,6 +13,7 @@ public record BookingDetailResponse(
     Instant showtimeStart,
     List<SeatDetail> seats,
     long subtotal,
+    long comboTotal,
     long discountAmount,
     long finalAmount,
     String currency,

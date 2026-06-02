@@ -23,11 +23,15 @@ export interface Showtime {
   cinemaName: string
   screenName: string
   startTime: string
+  endTime?: string
   format: string
   availableSeats: number
+  basePrice?: number
+  vipPrice?: number
+  couplePrice?: number
 }
 
-export type SeatStatusValue = 'AVAILABLE' | 'HELD' | 'CONFIRMED'
+export type SeatStatusValue = 'AVAILABLE' | 'HELD' | 'BOOKED' | 'UNAVAILABLE'
 export type SeatCategory = 'STANDARD' | 'VIP' | 'COUPLE'
 
 export interface SeatStatus {
@@ -44,12 +48,31 @@ export interface Booking {
   bookingId: string
   movieTitle?: string
   cinemaName?: string
+  screenName?: string
   showtimeStart?: string
-  seats?: string[]
+  seats?: BookingSeat[]
   itemCount?: number
   status: BookingStatus
-  totalAmount: number
+  subtotal?: number
+  comboTotal?: number
+  discountAmount?: number
+  finalAmount?: number
+  /** @deprecated use finalAmount */
+  totalAmount?: number
+  currency?: string
   paymentUrl?: string
+  paymentMethod?: string
+  voucherCode?: string
+  qrCodes?: string[]
+  createdAt?: string
+  expiresAt?: string
+}
+
+export interface BookingSeat {
+  seatId: string
+  seatCode: string
+  category: string
+  price: number
 }
 
 export interface PagedResponse<T> {
@@ -100,8 +123,21 @@ export interface UserProfile {
 
 export interface Promotion {
   id: string
+  code?: string
+  description?: string
+  discountType?: 'PERCENTAGE' | 'FIXED'
+  discountValue?: number
+  minOrderAmount?: number
   cinemaId?: string
   movieId?: string
+  validFrom?: string
+  validTo?: string
+}
+
+export interface VoucherValidationResult {
+  valid: boolean
+  discount: number
+  message?: string
 }
 
 export interface KeycloakUserInfo {
@@ -111,9 +147,28 @@ export interface KeycloakUserInfo {
   sub?: string
 }
 
+export interface Combo {
+  id: string
+  name: string
+  description?: string
+  icon: string
+  price: number
+  sortOrder?: number
+}
+
+export interface ComboOrderItem {
+  comboId: string
+  name: string
+  quantity: number
+  unitPrice: number
+}
+
 export interface BookingPayload {
   showtimeId: string
-  seatIds: string[]
+  cinemaId?: string
+  movieId?: string
+  seats: Array<{ seatId: string; seatCode: string; category: string; price: number }>
   paymentMethod: string
   voucherCode?: string
+  combos?: ComboOrderItem[]
 }

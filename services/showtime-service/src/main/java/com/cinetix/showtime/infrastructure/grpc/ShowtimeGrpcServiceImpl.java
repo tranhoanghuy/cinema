@@ -153,7 +153,7 @@ public class ShowtimeGrpcServiceImpl extends ShowtimeServiceGrpc.ShowtimeService
 
             // Build held seat details
             List<String> seatIdStrings = seatIds.stream().map(UUID::toString).toList();
-            broadcaster.broadcastSeatUpdate(showtimeId, seatIdStrings, "HELD");
+            broadcaster.broadcastSeatUpdate(showtimeId, seatIdStrings, "HELD", result.expiresAt());
 
             List<SeatHoldDetail> heldDetails = seats.stream().map(seat ->
                 SeatHoldDetail.newBuilder()

@@ -12,5 +12,6 @@ public record CreateBookingCommand(
     UUID movieId,
     List<SeatSelection> selections,
     String paymentMethod,
-    String voucherCode
+    String voucherCode,
+    long comboTotal
 ) {}

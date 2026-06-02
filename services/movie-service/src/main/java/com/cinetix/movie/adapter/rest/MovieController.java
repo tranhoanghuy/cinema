@@ -6,8 +6,6 @@ import com.cinetix.movie.domain.model.Movie;
 import com.cinetix.movie.domain.model.MovieStatus;
 import com.cinetix.movie.infrastructure.persistence.MovieJpaRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
@@ -39,7 +37,6 @@ public class MovieController {
     }
 
     @GetMapping("/{id}")
-    @Cacheable(value = "movies", key = "#id")
     public ResponseEntity<ApiResponse<Movie>> getById(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.success(movieRepo.findById(id)
             .orElseThrow(() -> new ResourceNotFoundException("Movie not found: " + id))));
@@ -58,7 +55,6 @@ public class MovieController {
 
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    @CacheEvict(value = "movies", key = "#id")
     public ResponseEntity<ApiResponse<Movie>> update(@PathVariable UUID id, @RequestBody Movie movie) {
         if (!movieRepo.existsById(id)) throw new ResourceNotFoundException("Movie not found: " + id);
         movie.setId(id);

@@ -2,8 +2,8 @@ import http from './index'
 import type { Showtime, SeatStatus } from '@/types'
 
 export const showtimeApi = {
-  list: (): Promise<Showtime[]> =>
-    http.get('/showtimes').then(r => r.data),
+  list: (params?: { cinemaId?: string; movieId?: string }): Promise<Showtime[]> =>
+    http.get('/showtimes', { params }).then(r => r.data),
 
   getById: (id: string): Promise<Showtime> =>
     http.get(`/showtimes/${id}`).then(r => r.data),

@@ -29,11 +29,18 @@ export const useAuthStore = defineStore('auth', () => {
     keycloak.value = kc
 
     try {
-      const authenticated = await kc.init({
+      const initPromise = kc.init({
         onLoad: 'check-sso',
         silentCheckSsoRedirectUri: window.location.origin + '/silent-check-sso.html',
-        pkceMethod: 'S256'
+        pkceMethod: 'S256',
+        checkLoginIframe: false
       })
+
+      // 5s timeout — if the silent-check-sso iframe is blocked by the browser
+      // (cross-origin restrictions) the promise never resolves; fall through as unauthenticated.
+      const timeoutPromise = new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000))
+
+      const authenticated = await Promise.race([initPromise, timeoutPromise])
 
       if (authenticated) {
         token.value    = kc.token
@@ -70,11 +77,17 @@ export const useAuthStore = defineStore('auth', () => {
 
   function _scheduleRefresh(): void {
     setInterval(async () => {
+      if (!keycloak.value) return
       try {
-        const refreshed = await keycloak.value!.updateToken(60)
-        if (refreshed) token.value = keycloak.value!.token
+        const refreshed = await keycloak.value.updateToken(60)
+        if (refreshed) token.value = keycloak.value.token
       } catch {
-        logout()
+        // Refresh token expired or Keycloak unreachable.
+        // Clear state silently — the router guard will redirect to login on
+        // the next protected-route navigation instead of doing a surprise
+        // full-page reload here.
+        token.value    = null
+        userInfo.value = null
       }
     }, 30_000)
   }

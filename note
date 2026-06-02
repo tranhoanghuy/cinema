@@ -1,0 +1,231 @@
+
+❯ tìm giúp tôi clas java define: http://localhost:3000/ws/showtime/ws/info?t=1780412991719
+
+● The /ws/showtime/ws/info endpoint is defined by the SockJS endpoint registration in:
+
+  Read 1 file (ctrl+o to expand)
+
+● WebSocketConfig.java — services/showtime-service/src/main/java/com/cinetix/showtime/config/WebSocketConfig.java
+
+  - chat-ws route: ws:// → http://
+
+  With http://, the gateway uses the standard NettyRoutingFilter for plain HTTP and automatically upgrades to WebSocket when it sees Upgrade: websocket — SockJS HTTP transports and native WebSocket both work through the same
+  route.
+
+✻ Sautéed for 2m 50s
+
+❯ tìm giúp tôi clas java define: http://localhost:3000/ws/showtime/ws/info?t=1780412991719
+
+● The /ws/showtime/ws/info endpoint is defined by the SockJS endpoint registration in:
+
+  Read 1 file (ctrl+o to expand)
+
+● WebSocketConfig.java — services/showtime-service/src/main/java/com/cinetix/showtime/config/WebSocketConfig.java
+  Line 21: registry.addEndpoint("/ws") — this registers the STOMP endpoint at /ws with SockJS (.withSockJS()). SockJS automatically appends /info to probe the connection, producing the full path:
+
+  /ws           ← service endpoint
+    /info       ← SockJS auto-generates (HTTP health probe)
+    /{server}/{session}/websocket  ← actual WS connection
+    /{server}/{session}/xhr        ← XHR fallback
+
+  After the gateway strips /ws/showtime (StripPrefix=2), the service receives /ws/info which maps to this endpoint correctly.
+
+✻ Sautéed for 22s
+
+❯ chức năng của /ws/showtime
+
+● /ws/showtime là prefix định tuyến tại API Gateway, dùng để phân biệt WebSocket của showtime-service với các service khác.
+
+  Luồng hoạt động:
+
+  Browser
+    │
+    │  new SockJS('/ws/showtime/ws')
+    ▼
+  nginx :3000
+    │  location /ws/ → proxy http://api-gateway:8080
+    ▼
+  API Gateway :8080
+    │  Path=/ws/showtime/**  →  StripPrefix=2  →  showtime-service:8083/ws/...
+    ▼
+  showtime-service :8083
+    │  endpoint /ws  (SockJS + STOMP)
+    ▼
+    STOMP subscribe: /topic/showtime/{id}/seats
+
+  Mục đích cụ thể:
+
+  Khi user đang ở trang chọn ghế (SeatSelection.vue), frontend kết nối WebSocket để nhận cập nhật trạng thái ghế theo thời gian thực:
+
+    │  Path=/ws/showtime/**  →  StripPrefix=2  →  showtime-service:8083/ws/...
+    ▼
+  showtime-service :8083
+    │  endpoint /ws  (SockJS + STOMP)
+    ▼
+    STOMP subscribe: /topic/showtime/{id}/seats
+
+  Mục đích cụ thể:
+
+  Khi user đang ở trang chọn ghế (SeatSelection.vue), frontend kết nối WebSocket để nhận cập nhật trạng thái ghế theo thời gian thực:
+
+  // useSeatMap.ts
+  stompClient.subscribe(`/topic/showtime/${showtimeId}/seats`, msg => {
+  showtime-service :8083
+    │  endpoint /ws  (SockJS + STOMP)
+    ▼
+    STOMP subscribe: /topic/showtime/{id}/seats
+
+  Mục đích cụ thể:
+
+  Khi user đang ở trang chọn ghế (SeatSelection.vue), frontend kết nối WebSocket để nhận cập nhật trạng thái ghế theo thời gian thực:
+
+  stompClient.subscribe(`/topic/showtime/${showtimeId}/seats`, msg => {
+    // Cập nhật ghế khi user khác chọn/bỏ ghế
+    seats.value[idx] = { ...seats.value[idx], status: update.status }
+  })
+
+  Ví dụ: User A đang chọn ghế B5 → showtime-service broadcast { seatIds: ["B5"], status: "LOCKED" } → tất cả user khác đang xem cùng suất chiếu sẽ thấy ghế B5 chuyển sang trạng thái bị khoá ngay lập tức, không cần reload
+  trang.
+
+✻ Cogitated for 11s
+  showtime-service :8083
+    │  endpoint /ws  (SockJS + STOMP)
+    ▼
+    STOMP subscribe: /topic/showtime/{id}/seats
+
+  Mục đích cụ thể:
+
+  Khi user đang ở trang chọn ghế (SeatSelection.vue), frontend kết nối WebSocket để nhận cập nhật trạng thái ghế theo thời gian thực:
+
+  // useSeatMap.ts
+  stompClient.subscribe(`/topic/showtime/${showtimeId}/seats`, msg => {
+    // Cập nhật ghế khi user khác chọn/bỏ ghế
+    seats.value[idx] = { ...seats.value[idx], status: update.status }
+  })
+
+  Ví dụ: User A đang chọn ghế B5 → showtime-service broadcast { seatIds: ["B5"], status: "LOCKED" } → tất cả user khác đang xem cùng suất chiếu sẽ thấy ghế B5 chuyển sang trạng thái bị khoá ngay lập tức, không cần reload
+  trang.
+
+✻ Cogitated for 11s
+
+❯ mục đích của:     public void registerStompEndpoints(StompEndpointRegistry registry) {
+          registry.addEndpoint("/ws")
+              .setAllowedOriginPatterns("*")
+              .withSockJS();
+      } chỉ tạo một websocket ?
+  ⎿  ⧉ Selected 5 lines from ..\..\..\..\..\..\mnt\c\Users\Admin\IdeaProjects\cinema\services\showtime-service\src\main\java\com\cinetix\showtime\config\WebSocketConfig.java in IntelliJ IDEA
+
+● Không, .withSockJS() không chỉ tạo một WebSocket — nó tạo một endpoint hỗ trợ nhiều transport, tự động fallback nếu browser không hỗ trợ WebSocket thuần.
+
+  registry.addEndpoint("/ws") tạo ra các transport sau:
+
+  /ws/websocket          ← WebSocket thuần (ưu tiên nhất)
+  /ws/{s}/{t}/websocket  ← SockJS WebSocket transport
+  /ws/{s}/{t}/xhr        ← XHR Polling fallback
+  /ws/{s}/{t}/xhr_streaming ← XHR Streaming fallback
+  /ws/{s}/{t}/iframe     ← iframe fallback (IE cũ)
+
+  Luồng SockJS chọn transport:
+
+  Browser kết nối
+      │
+  /ws/{s}/{t}/websocket  ← SockJS WebSocket transport
+  /ws/{s}/{t}/xhr        ← XHR Polling fallback
+  /ws/{s}/{t}/xhr_streaming ← XHR Streaming fallback
+  /ws/{s}/{t}/iframe     ← iframe fallback (IE cũ)
+  /ws/info               ← HTTP probe (SockJS kiểm tra server trước khi connect)
+
+  Luồng SockJS chọn transport:
+
+      │
+      ├─ GET /ws/info  →  server trả capabilities (WebSocket có được hỗ trợ không?)
+      │
+      │
+      └─ Nếu bị block (proxy, firewall)  →  fallback XHR Streaming → XHR Polling
+
+  Số lượng connection thực tế: Mỗi user trên trang chọn ghế tạo 1 STOMP session (1 kết nối vật lý), nhưng có thể nhiều subscription trên session đó:
+
+  // 1 session có thể subscribe nhiều topic
+  stompClient.subscribe('/topic/showtime/abc/seats', ...)
+  stompClient.subscribe('/topic/showtime/abc/payments', ...)  // nếu cần
+
+  .setAllowedOriginPatterns("*") — cho phép tất cả origin kết nối (cần thiết vì frontend chạy ở localhost:3000 khác port với service 8083).
+
+✻ Worked for 11s
+
+❯ class trong java có excuse khi call:  stompClient.subscribe('/topic/showtime/abc/seats', ...)
+   không ?
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Không có class nào execute ngay lúc subscribe. subscribe chỉ đăng ký nhận — Spring STOMP broker tự xử lý nội bộ, không trigger code Java nào.
+
+  Class Java liên quan là SeatStatusBroadcaster — nhưng nó chạy ở chiều ngược lại (server → client):
+
+  Client subscribe('/topic/showtime/abc/seats')
+      │
+      └─ Spring SimpleBroker ghi nhớ session này  ← không có Java code nào chạy
+
+  Khi có sự kiện (user chọn ghế)
+  // 1 session có thể subscribe nhiều topic
+  stompClient.subscribe('/topic/showtime/abc/seats', ...)
+  stompClient.subscribe('/topic/showtime/abc/payments', ...)  // nếu cần
+
+  .setAllowedOriginPatterns("*") — cho phép tất cả origin kết nối (cần thiết vì frontend chạy ở localhost:3000 khác port với service 8083).
+
+✻ Worked for 11s
+
+❯ class trong java có excuse khi call:  stompClient.subscribe('/topic/showtime/abc/seats', ...)
+   không ?
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Không có class nào execute ngay lúc subscribe. subscribe chỉ đăng ký nhận — Spring STOMP broker tự xử lý nội bộ, không trigger code Java nào.
+
+  Class Java liên quan là SeatStatusBroadcaster — nhưng nó chạy ở chiều ngược lại (server → client):
+
+  Client subscribe('/topic/showtime/abc/seats')
+      │
+      └─ Spring SimpleBroker ghi nhớ session này  ← không có Java code nào chạy
+
+  Khi có sự kiện (user chọn ghế)
+      │
+      ▼
+  SeatStatusBroadcaster.broadcastSeatUpdate(...)
+      │  messagingTemplate.convertAndSend("/topic/showtime/abc/seats", payload)
+      │
+      └─ SimpleBroker push tới tất cả session đã subscribe  →  Client nhận được
+
+  Luồng đầy đủ — hãy tìm nơi broadcastSeatUpdate được gọi:
+
+  Searched for 2 patterns (ctrl+o to expand)
+
+● Toàn bộ flow:
+
+  User A chọn ghế B5
+      │
+      ▼
+  BookingService  ──gRPC──►  ShowtimeGrpcServiceImpl
+                                 │  line 156: broadcaster.broadcastSeatUpdate(id, ["B5"], "HELD", expiresAt)
+                                 ▼
+                             SeatStatusBroadcaster
+                                 │  messagingTemplate.convertAndSend("/topic/showtime/{id}/seats", payload)
+                             Spring SimpleBroker
+                                 │  push tới tất cả subscriber
+                                 ▼
+  User B, C, D  ←── nhận { seatIds:["B5"], status:"HELD" }  →  ghế B5 chuyển màu
+
+  4 trạng thái được broadcast từ ShowtimeGrpcServiceImpl:
+
+  ┌──────┬────────────┬────────────────────────────────────────┐
+  │ Line │ Trạng thái │                Khi nào                 │
+  ├──────┼────────────┼────────────────────────────────────────┤
+  │ 156  │ HELD       │ User đang giữ ghế (booking đang xử lý) │
+  ├──────┼────────────┼────────────────────────────────────────┤
+  │ 195  │ AVAILABLE  │ User huỷ / hết timeout giữ ghế         │
+  ├──────┼────────────┼────────────────────────────────────────┤
+  │ 235  │ BOOKED     │ Thanh toán thành công                  │
+  ├──────┼────────────┼────────────────────────────────────────┤
+  │ 266  │ AVAILABLE  │ Booking thất bại → ghế được trả lại    │
+  └──────┴────────────┴────────────────────────────────────────┘
+

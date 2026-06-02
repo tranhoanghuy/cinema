@@ -1,0 +1,576 @@
+● Let me look at the movie service to diagnose the 500 errors.
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Bash(curl -s http://localhost:3000/api/v1/movies 2>&1 | head -100)
+  ⎿  {
+       "timestamp": "2026-05-23T16:43:23.059+00:00",
+       "path": "/api/v1/movies",
+     … +4 lines (ctrl+o to expand)
+
+  Read 2 files (ctrl+o to expand)
+
+● Let me check the repository and look at the movie service logs.
+
+  Read 1 file (ctrl+o to expand)
+
+● Bash(docker logs cinema-movie-service --tail 50 2>&1)
+  ⎿  Error: Exit code 1
+     Error response from daemon: No such container: cinema-movie-service
+
+● Bash(docker ps --format "{{.Names}}" 2>&1)
+  ⎿  cinetix-movie
+     cinetix-gateway
+     cinetix-frontend
+     … +9 lines (ctrl+o to expand)
+
+● Bash(docker logs cinetix-movie --tail 60 2>&1)
+  ⎿  Message    : The connection attempt failed.
+
+        at org.flywaydb.core.internal.jdbc.JdbcUtils.openConnection(JdbcUtils.java:60)
+     … +57 lines (ctrl+o to expand)
+
+● The issue is clear: the movie service can't connect to the PostgreSQL database (UnknownHostException: postgres). Let me check the Docker Compose configuration.
+
+  Read 1 file (ctrl+o to expand)
+
+● The service had a DB connection failure but restarted. Let me check current status and the movie service's application config.
+
+● Bash(docker logs cinetix-movie --tail 20 2>&1)
+  ⎿    .   ____          _            __ _ _
+      /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+     ( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+     … +18 lines (ctrl+o to expand)
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Bash(docker logs cinetix-movie 2>&1 | tail -5)
+  ⎿  2026-05-23 16:43:57,139 [main] INFO  [,] o.a.catalina.core.StandardService - Starting service [Tomcat]
+     2026-05-23 16:43:57,142 [main] INFO  [,] o.a.catalina.core.StandardEngine - Starting Servlet engine: [Apache Tomcat/10.1.30]
+     2026-05-23 16:43:57,358 [main] INFO  [,] o.a.c.c.C.[Tomcat].[localhost].[/] - Initializing Spring embedded WebApplicationContext
+     … +2 lines (ctrl+o to expand)
+
+  Read 1 file (ctrl+o to expand)
+
+● Bash(docker logs cinetix-movie 2>&1 | grep -E "(Started|ERROR|Exception|Failed|HikariPool.*start|Tomcat started)" | tail -20)
+  ⎿  2026-05-23 16:43:25,090 [main] ERROR [,] o.s.boot.SpringApplication - Application run failed
+     org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'entityManagerFactory' defined in class path resource [org/springframework/boot/autoconfigure/orm/jpa/HibernateJpaConfiguration.cl
+     ass]: Failed to initialize dependency 'flywayInitializer' of LoadTimeWeaverAware bean 'entityManagerFactory': Error creating bean with name 'flywayInitializer' defined in class path resource [org/springframework/boot/
+     … +22 lines (ctrl+o to expand)
+
+● Bash(docker inspect cinetix-movie --format "{{.State.Status}} restarts:{{.RestartCount}}" 2>&1)
+  ⎿  running restarts:14
+
+● The service is crash-looping (14 restarts) because it can't resolve postgres. Let me check the network situation.
+
+● Bash(docker inspect cinetix-postgres --format "{{json .NetworkSettings.Networks}}" 2>&1)
+  ⎿  {
+       "docker_cinetix-net": {
+         "IPAMConfig": null,
+     … +22 lines (ctrl+o to expand)
+
+● Bash(docker inspect cinetix-movie --format "{{json .NetworkSettings.Networks}}" 2>&1)
+  ⎿  {
+       "docker_cinetix-net": {
+         "IPAMConfig": null,
+     … +22 lines (ctrl+o to expand)
+
+● Both containers are on the same network with the right aliases — postgres should resolve. The early restarts failed before postgres was healthy. Let me check if the service actually successfully started in the most recent
+  attempt.
+
+● Bash(docker logs cinetix-movie 2>&1 | grep -E "(Started MovieService|HikariPool-1 - Start completed|Application failed)" | tail -5)
+  ⎿  2026-05-09 17:49:24,172 [main] INFO  [,] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Start completed.
+     2026-05-09 17:49:28,374 [main] INFO  [,] c.c.movie.MovieServiceApplication - Started MovieServiceApplication in 7.119 seconds (process running for 7.441)
+     2026-05-23 15:22:46,347 [main] INFO  [,] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Start completed.
+     2026-05-23 15:23:03,737 [main] INFO  [,] c.c.movie.MovieServiceApplication - Started MovieServiceApplication in 38.47 seconds (process running for 39.64)
+
+● Bash(docker logs cinetix-movie 2>&1 | tail -3)
+  ⎿  2026-05-23 16:44:37,115 [main] INFO  [,] o.s.d.r.c.RepositoryConfigurationDelegate - Bootstrapping Spring Data Redis repositories in DEFAULT mode.
+     2026-05-23 16:44:37,166 [main] INFO  [,] o.s.d.r.c.RepositoryConfigurationExtensionSupport - Spring Data Redis - Could not safely identify store assignment for repository candidate interface com.cinetix.movie.infrastr
+     ucture.persistence.MovieJpaRepository; If you want this repository to be a Redis repository, consider annotating your entities with one of these annotations: org.springframework.data.redis.core.RedisHash (preferred),
+     … +2 lines (ctrl+o to expand)
+
+● The service is still crashing. Let me check if postgres itself is healthy and verify connectivity.
+
+● Bash(docker inspect cinetix-postgres --format "{{.State.Health.Status}}" 2>&1)
+  ⎿  starting
+
+● Bash(docker exec cinetix-movie nslookup postgres 2>&1 || docker exec cinetix-movie ping -c 1 postgres 2>&1)
+  ⎿  Error: Exit code 1
+     Server:            127.0.0.11
+     Address:   127.0.0.11:53
+
+     ** server can't find postgres: NXDOMAIN
+
+     ** server can't find postgres: NXDOMAIN
+
+     ping: bad address 'postgres'
+
+● Postgres is unhealthy (still starting), and DNS is failing for postgres. Let me investigate further.
+
+● Bash(docker exec cinetix-movie cat /etc/resolv.conf 2>&1)
+  ⎿  Error: Exit code 1
+     cat: 'C:/Program Files/Git/etc/resolv.conf': No such file or directory
+
+● Bash(docker exec cinetix-movie ping -c 1 172.19.0.16 2>&1)
+  ⎿  Cancelled: parallel tool call Bash(docker exec cinetix-movie cat /etc/resol…) errored
+
+● Bash(docker exec cinetix-movie sh -c "cat /etc/resolv.conf" 2>&1)
+  ⎿  # Generated by Docker Engine.
+     # This file can be edited; Docker Engine will not make further changes once it
+     # has been modified.
+     … +8 lines (ctrl+o to expand)
+
+● Bash(docker exec cinetix-gateway sh -c "nslookup postgres 2>&1 || getent hosts postgres 2>&1")
+  ⎿  Error: Exit code 2
+     Server:            127.0.0.11
+     Address:   127.0.0.11:53
+
+     ** server can't find postgres: NXDOMAIN
+
+     ** server can't find postgres: NXDOMAIN
+
+● Bash(docker exec cinetix-gateway sh -c "nslookup cinetix-postgres 2>&1")
+  ⎿  Error: Exit code 1
+     Server:            127.0.0.11
+     Address:   127.0.0.11:53
+
+     ** server can't find cinetix-postgres: NXDOMAIN
+
+     ** server can't find cinetix-postgres: NXDOMAIN
+
+● Bash(docker network inspect docker_cinetix-net --format "{{range .Containers}}{{.Name}} -> {{.IPv4Address}}\n{{end}}" 2>&1)
+  ⎿  cinetix-movie -> 172.19.0.8/16\ncinetix-identity -> 172.19.0.13/16\ncinetix-ticket -> 172.19.0.5/16\ncinetix-notification -> 172.19.0.10/16\ncinetix-frontend -> 172.19.0.12/16\ncinetix-promotion -> 172.19.0.11/16\ncin
+     etix-chat -> 172.19.0.3/16\ncinetix-cinema -> 172.19.0.4/16\ncinetix-showtime -> 172.19.0.9/16\ncinetix-payment -> 172.19.0.7/16\ncinetix-gateway -> 172.19.0.2/16\ncinetix-booking -> 172.19.0.6/16\n
+
+● Postgres is not on the network — the infrastructure containers (postgres, redis, rabbitmq) are missing from docker_cinetix-net. Let me confirm.
+
+● Bash(docker inspect cinetix-postgres --format "{{json .NetworkSettings.Networks}}" 2>&1 && docker ps --format "{{.Names}}\t{{.Status}}" | grep -E "postgres|redis|rab…)
+  ⎿  {
+       "docker_cinetix-net": {
+         "IPAMConfig": null,
+     … +22 lines (ctrl+o to expand)
+
+● Bash(docker ps -a --format "{{.Names}}\t{{.Status}}" | grep -E "postgres|redis|rabbit|keycloak")
+  ⎿  cinetix-keycloak   Exited (255) 6 minutes ago
+     cinetix-redis      Exited (255) 6 minutes ago
+     cinetix-postgres   Exited (255) 6 minutes ago
+     cinetix-rabbitmq   Exited (255) 6 minutes ago
+
+● There's the root cause — all infrastructure containers are stopped (exited 6 minutes ago). Postgres, Redis, RabbitMQ, and Keycloak are all down, which is why every service is failing.
+
+  Let me restart them:
+
+● Bash(docker start cinetix-postgres cinetix-redis cinetix-rabbitmq 2>&1)
+  ⎿  Waiting…
+●    (ctrl+b to run in background)
+     cinetix-postgres
+* Embcinetix-redis
+     cinetix-rabbitmq
+
+● Bash(docker ps --format "{{.Names}}\t{{.Status}}" | grep -E "postgres|redis|rabbit" 2>&1)
+  ⎿  cinetix-redis      Up 8 seconds (health: starting)
+     cinetix-postgres   Up 9 seconds (health: starting)
+     cinetix-rabbitmq   Up 7 seconds (health: starting)
+
+● Good, they're starting. Let me wait for postgres to become healthy and then test the API.
+
+● Bash(for i in 1 2 3 4 5 6; do STATUS=$(docker inspect cinetix-postgres --format "{{.State.Health.Status}}" 2>&1); echo "[$i] postgres: $STATUS"; if [ "$STATUS" = "he…)
+● ⎿  Running…
+     [1] postgres: healthy
+· Lollygagging… (3m 37s · ↓ 7.1k tokens)
+● Bash(for i in 1 2 3 4 5 6 7 8 9 10; do STATUS=$(docker logs cinetix-movie 2>&1 | grep "Started MovieServiceApplication" | tail -1); if [ -n "$STATUS" ]; then echo "M…)
+  ⎿  Waiting…
+●──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+✽ BurMovie service1started:32026-05-23 16:47:59,977 [main] INFO  [,] c.c.movie.MovieServiceApplication - Started MovieServiceApplication in 31.329 seconds (process running for 32.36)
+  ⎿  Tip: Use /btw to ask a quick side question without interrupting Claude's current work
+● Movie service started. Now let's verify the APIs:
+
+● Bash(curl -s http://localhost:3000/api/v1/movies 2>&1 && echo "" && curl -s http://localhost:3000/api/v1/movies/coming-soon 2>&1)
+  ⎿  {
+       "timestamp": "2026-05-23T16:49:49.949+00:00",
+       "status": 500,
+     … +9 lines (ctrl+o to expand)
+
+● Still 500 after the movie service started. Let me check what's erroring now.
+
+● Bash(docker logs cinetix-movie 2>&1 | tail -30)
+  ⎿  2026-05-23 16:47:36,941 [main] INFO  [,] o.s.d.r.c.RepositoryConfigurationExtensionSupport - Spring Data Redis - Could not safely identify store assignment for repository candidate interface com.cinetix.movie.infrastr
+     ucture.persistence.MovieJpaRepository; If you want this repository to be a Redis repository, consider annotating your entities with one of these annotations: org.springframework.data.redis.core.RedisHash (preferred),
+     or consider extending one of the following types with your repository: org.springframework.data.keyvalue.repository.KeyValueRepository
+     … +27 lines (ctrl+o to expand)
+
+● Found the real error — it's a Hibernate lazy-loading issue:
+
+  Could not write JSON: failed to lazily initialize a collection of role:
+  com.cinetix.movie.domain.model.Movie.genres: could not initialize proxy - no Session
+
+  The genres and formats fields are declared FetchType.EAGER but Hibernate 6 with open-in-view: false isn't loading them within the transaction boundary for paginated queries. The fix is to add @Fetch(FetchMode.SUBSELECT) which
+   forces Hibernate to load all collections in a subselect within the same session.
+
+● Update(services\movie-service\src\main\java\com\cinetix\movie\domain\model\Movie.java)
+  ⎿  Added 2 lines
+      2
+      3  import jakarta.persistence.*;
+      4  import lombok.*;
+      5 +import org.hibernate.annotations.Fetch;
+      6 +import org.hibernate.annotations.FetchMode;
+      7
+      8  import java.time.Instant;
+      9  import java.time.LocalDate;
+
+● Update(services\movie-service\src\main\java\com\cinetix\movie\domain\model\Movie.java)
+  ⎿  Added 2 lines
+      65      @ElementCollection(fetch = jakarta.persistence.FetchType.EAGER)
+      66      @CollectionTable(name = "movie_genres", joinColumns = @JoinColumn(name = "movie_id"))
+      67      @Column(name = "genre")
+      68 +    @Fetch(FetchMode.SUBSELECT)
+      69      @Builder.Default
+      70      private List<String> genres = new ArrayList<>();
+      71
+      72      @ElementCollection(fetch = jakarta.persistence.FetchType.EAGER)
+      73      @CollectionTable(name = "movie_formats", joinColumns = @JoinColumn(name = "movie_id"))
+      74      @Column(name = "format")
+      75 +    @Fetch(FetchMode.SUBSELECT)
+      76      @Builder.Default
+      77      private List<String> formats = new ArrayList<>();
+      78
+
+● Now rebuild and restart the movie service:
+
+● Bash(mvn package -pl services/movie-service -am -DskipTests -q 2>&1 | tail -20)
+  ⎿  /usr/bin/bash: line 1: mvn: command not found
+
+● Bash(cd "C:\Users\Admin\IdeaProjects\cinema" && mvnw.cmd package -pl services/movie-service -am -DskipTests -q 2>&1 | tail -20)
+  ⎿  /usr/bin/bash: line 1: mvnw.cmd: command not found
+
+● PowerShell(cd "C:\Users\Admin\IdeaProjects\cinema"; .\mvnw.cmd package -pl services/movie-service -am -DskipTests -q 2>&1 | Select-Object -Last 20)
+● ⎿  Running…
+     Error: Exit code 1
+· Hul.\mvnw.cmd : The term '.\mvnw.cmd' is not recognized as the name of a cmdlet, function, script file, or operable program. Check the spelling of the name, or if a path was included, verify that the path is correct and try
+     again.
+     At line:1 char:42
+─────+ cd "C:\Users\Admin\IdeaProjects\cinema"; .\mvnw.cmd package -pl servi ...───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     +                                          ~~~~~~~~~~
+   ──    + CategoryInfo          : ObjectNotFound: (.\mvnw.cmd:String) [], CommandNotFoundException────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+         + FullyQualifiedErrorId : CommandNotFoundException
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● PowerShell(cd "C:\Users\Admin\IdeaProjects\cinema"; bash mvnw package -pl services/movie-service -am -DskipTests -q 2>&1 | Select-Object -Last 20)
+         + CategoryInfo          : ObjectNotFound: (.\mvnw.cmd:String) [], CommandNotFoundException
+         + FullyQualifiedErrorId : CommandNotFoundException
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● PowerShell(cd "C:\Users\Admin\IdeaProjects\cinema"; bash mvnw package -pl services/movie-service -am -DskipTests -q 2>&1 | Select-Object -Last 20)
+  ⎿  Error: Exit code 127
+     bash : mvnw: line 28: exec: java: not found
+     At line:1 char:42
+     + ... ts\cinema"; bash mvnw package -pl services/movie-service -am -DskipTe ...
+     +                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+         + CategoryInfo          : NotSpecified: (mvnw: line 28: exec: java: not found:String) [], RemoteException
+         + FullyQualifiedErrorId : NativeCommandError
+
+● PowerShell(Get-Command java 2>&1; $env:JAVA_HOME; java -version 2>&1)
+  ⎿  Waiting…
+     + ... ts\cinema"; bash mvnw package -pl services/movie-service -am -DskipTe ...
+     +                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+         + CategoryInfo          : NotSpecified: (mvnw: line 28: exec: java: not found:String) [], RemoteException
+         + FullyQualifiedErrorId : NativeCommandError
+
+● PowerShell(Get-Command java 2>&1; $env:JAVA_HOME; java -version 2>&1)
+  ⎿  CommandType     Name                                               Version    Source
+
+     -----------     ----                                               -------    ------
+     … +12 lines (ctrl+o to expand)
+
+● Java 21 isn't in PATH. I'll rebuild using Docker directly:
+
+● PowerShell(docker build -t cinetix-movie-service -f "C:\Users\Admin\IdeaProjects\cinema\services\movie-service\Dockerfile" "C:\Users\Admin\IdeaProjects\cinema" 2>&1 | Sele…)
+  ⎿  Waiting…
+     -----------     ----                                               -------    ------
+     … +12 lines (ctrl+o to expand)
+
+● Java 21 isn't in PATH. I'll rebuild using Docker directly:
+
+● PowerShell(docker build -t cinetix-movie-service -f "C:\Users\Admin\IdeaProjects\cinema\services\movie-service\Dockerfile" "C:\Users\Admin\IdeaProjects\cinema" 2>&1 | Sele…)
+  ⎿  #36 [runtime 3/7] WORKDIR /app
+     #36 CACHED
+     #37 [runtime 6/7] COPY --from=builder --chown=appuser:appgroup /workspace/extracted/snapshot-dependencies/ ./
+     … +11 lines (ctrl+o to expand)
+  ⎿  (timeout 5m)
+
+● PowerShell(docker stop cinetix-movie; docker rm cinetix-movie; docker run -d --name cinetix-movie --network docker_cinetix-net -p 8084:8084 -e SPRING_PROFILES_ACTIVE=docke…)
+  ⎿  Waiting…
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PowerShell command
+
+   docker stop cinetix-movie; docker rm cinetix-movie; docker run -d --name cinetix-movie --network docker_cinetix-net -p 8084:8084 -e SPRING_PROFILES_ACTIVE=docker -e DB_HOST=postgres -e DB_NAME=movie_db -e DB_USER=postgres
+    -e DB_PASS=postgres -e REDIS_HOST=redis -e REDIS_PASSWORD=redis_secret -e KEYCLOAK_URL=http://keycloak:8180 --restart unless-stopped cinetix-movie-service 2>&1
+     #36 CACHED
+     #37 [runtime 6/7] COPY --from=builder --chown=appuser:appgroup /workspace/extracted/snapshot-dependencies/ ./
+     … +11 lines (ctrl+o to expand)
+  ⎿  (timeout 5m)
+
+● PowerShell(docker stop cinetix-movie; docker rm cinetix-movie; docker run -d --name cinetix-movie --network docker_cinetix-net -p 8084:8084 -e SPRING_PROFILES_ACTIVE=docke…)
+  ⎿  cinetix-movie
+     cinetix-movie
+     60b3a3286440b1aec8f789af31beeaacb23a681b732be9d5bbe4ac58fb861583
+
+● Bash(for i in 1 2 3 4 5 6 7 8 9 10; do STATUS=$(docker logs cinetix-movie 2>&1 | grep "Started MovieServiceApplication" | tail -1); if [ -n "$STATUS" ]; then echo "S…)
+  ⎿  Waiting…
+●
+✻ Act[1] waiting...
+  ⎿  Started: 2026-05-23 16:56:28,488 [main] INFO  [,] c.c.movie.MovieServiceApplication - Started MovieServiceApplication in 7.445 seconds (process running for 7.863)
+  ⎿  (timeout 1m 40s)
+
+● Bash(curl -s http://localhost:3000/api/v1/movies && echo "" && curl -s http://localhost:3000/api/v1/movies/coming-soon)
+  ⎿  {
+       "timestamp": "2026-05-23T16:56:43.966+00:00",
+       "path": "/api/v1/movies",
+     … +11 lines (ctrl+o to expand)
+
+● Still 500. Let me check the new error:
+
+● Bash(docker logs cinetix-movie 2>&1 | grep -E "WARN|ERROR" | tail -20)
+  ⎿  2026-05-23 16:56:25,027 [main] WARN  [,] org.hibernate.orm.deprecation - HHH90000025: PostgreSQLDialect does not need to be specified explicitly using 'hibernate.dialect' (remove the property setting and it will be se
+     lected by default)
+
+● Bash(docker logs cinetix-movie 2>&1 | tail -20)
+  ⎿  2026-05-23 16:56:23,580 [main] INFO  [,] o.a.c.c.C.[Tomcat].[localhost].[/] - Initializing Spring embedded WebApplicationContext
+     2026-05-23 16:56:23,582 [main] INFO  [,] o.s.b.w.s.c.ServletWebServerApplicationContext - Root WebApplicationContext: initialization completed in 2080 ms
+     2026-05-23 16:56:24,259 [main] INFO  [,] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Starting...
+     … +17 lines (ctrl+o to expand)
+
+● No request logs at all — the request isn't reaching the movie service. Let me check the gateway routing:
+
+● Bash(docker logs cinetix-gateway 2>&1 | tail -20)
+  ⎿             at io.netty.handler.codec.MessageToMessageDecoder.channelRead(MessageToMessageDecoder.java:103)
+                at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444)
+                at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420)
+     … +17 lines (ctrl+o to expand)
+
+● The gateway has DNS issues. When I manually ran the new movie container, it lost the movie-service DNS alias used by the gateway. Let me check and fix:
+
+● Bash(docker inspect cinetix-movie --format "{{json .NetworkSettings.Networks.docker_cinetix-net.Aliases}}" 2>&1)
+  ⎿  Waiting…
+  ⎿  Error: Exit code 64
+     template parsing error: template: :1: bad character U+002D '-'
+
+● Bash(curl -s http://localhost:8084/api/v1/movies 2>&1)
+  ⎿  Waiting…
+●
+✶ Boo{
+  ⎿  Ti"success":wtrue,sk a quick side question without interrupting Claude's current work
+       "data": [
+     … +156 lines (ctrl+o to expand)
+❯ 
+● The fix works — the movie service returns data correctly at port 8084. The remaining issue is the movie-service DNS alias is missing from the manually-recreated container. Let me fix it:
+
+● Bash(docker network disconnect docker_cinetix-net cinetix-movie && docker network connect --alias movie-service docker_cinetix-net cinetix-movie 2>&1)
+  ⎿  (No output)
+
+● Bash(curl -s http://localhost:3000/api/v1/movies | head -c 200 && echo "" && curl -s http://localhost:3000/api/v1/movies/coming-soon | head -c 200)
+  ⎿  {"success":true,"data":[{"id":"00000005-0000-0000-0000-000000000000","title":"Lật Mặt 7: Một Điều Ước","originalTitle":"Lật Mặt 7: Một Điều Ước","description":"Câu chuyện x�
+     {"success":true,"data":[{"id":"00000006-0000-0000-0000-000000000000","title":"Avengers: Secret Wars","originalTitle":"Avengers: Secret Wars","description":"Cuộc chiến vũ trụ tối thượng khi
+
+● Both endpoints now return 200 with data. Here's a summary of what was wrong and what was fixed:
+
+  Root causes (two issues):
+
+  1. Infrastructure containers stopped — cinetix-postgres, cinetix-redis, cinetix-rabbitmq, and cinetix-keycloak had all exited ~6 minutes before your check, causing every service to crash-loop. Fixed by running docker start on
+   them.
+  2. Hibernate lazy-loading bug — Even with @ElementCollection(fetch = FetchType.EAGER), Hibernate 6.5 was not loading genres and formats within the transaction boundary when using paginated queries. The genres collection
+  arrived as an uninitialized proxy at serialization time, causing the LazyInitializationException → 500.
+
+  Fix in Movie.java: Added @Fetch(FetchMode.SUBSELECT) to both genres and formats. This forces Hibernate to load all collection values in a single subselect query within the same session, rather than deferring it past the
+  transaction boundary.
+
+✻ Crunched for 10m 19s
+
+❯ {
+      "timestamp": "2026-05-23T17:04:29.714+00:00",
+      "status": 500,
+      "error": "Internal Server Error",
+      "path": "/api/v1/movies/00000004-0000-0000-0000-000000000000"
+  }
+
+● Let me check the movie service logs for that specific request.
+
+● Bash(docker logs cinetix-movie 2>&1 | grep -A5 "17:04" | tail -30)
+  ⎿  2026-05-23 17:04:29,705 [http-nio-8084-exec-2] ERROR [,] o.a.c.c.C.[.[.[.[dispatcherServlet] - Servlet.service() for servlet [dispatcherServlet] in context with path [] threw exception [Request processing failed: org.
+     springframework.data.redis.serializer.SerializationException: Could not write JSON: Java 8 date/time type `java.time.LocalDate` not supported by default: add Module "com.fasterxml.jackson.datatype:jackson-datatype-jsr
+     310" to enable handling (through reference chain: org.springframework.http.ResponseEntity["body"]->com.cinetix.common.web.ApiResponse["data"]->com.cinetix.movie.domain.model.Movie["releaseDate"])] with root cause
+     … +6 lines (ctrl+o to expand)
+
+● Redis cache serialization is failing for LocalDate. Let me check CacheConfig.java.
+
+  Read 1 file (ctrl+o to expand)
+
+● The GenericJackson2JsonRedisSerializer is created with a default ObjectMapper that has no JavaTimeModule, so LocalDate and Instant fields can't be serialized to Redis. The fix is to pass a properly configured mapper.
+
+● Update(services\movie-service\src\main\java\com\cinetix\movie\config\CacheConfig.java)
+  ⎿  Added 10 lines, removed 2 lines
+      1  package com.cinetix.movie.config;
+      2
+      3 +import com.fasterxml.jackson.databind.ObjectMapper;
+      4 +import com.fasterxml.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
+      5  import org.springframework.cache.annotation.EnableCaching;
+      6  import org.springframework.context.annotation.Bean;
+      7  import org.springframework.context.annotation.Configuration;
+     ...
+      18  public class CacheConfig {
+      19
+      20      @Bean
+      19 -    public RedisCacheManager cacheManager(RedisConnectionFactory factory) {
+      21 +    public RedisCacheManager cacheManager(RedisConnectionFactory factory, ObjectMapper objectMapper) {
+      22 +        ObjectMapper redisMapper = objectMapper.copy()
+      23 +            .activateDefaultTypingAsProperty(
+      24 +                BasicPolymorphicTypeValidator.builder().allowIfSubType(Object.class).build(),
+      25 +                ObjectMapper.DefaultTyping.NON_FINAL,
+      26 +                "@class"
+      27 +            );
+      28          var config = RedisCacheConfiguration.defaultCacheConfig()
+      29              .entryTtl(Duration.ofMinutes(30))
+      30              .serializeValuesWith(RedisSerializationContext.SerializationPair
+      23 -                .fromSerializer(new GenericJackson2JsonRedisSerializer()));
+      31 +                .fromSerializer(new GenericJackson2JsonRedisSerializer(redisMapper)));
+      32          return RedisCacheManager.builder(factory).cacheDefaults(config).build();
+      33      }
+      34  }
+
+● Now rebuild and redeploy:
+
+● PowerShell(cd "C:\Users\Admin\IdeaProjects\cinema"; docker build -t cinetix-movie-service -f services/movie-service/Dockerfile . 2>&1 | Select-Object -Last 8)
+      33      }
+      34  }
+
+● Now rebuild and redeploy:
+
+● PowerShell(cd "C:\Users\Admin\IdeaProjects\cinema"; docker build -t cinetix-movie-service -f services/movie-service/Dockerfile . 2>&1 | Select-Object -Last 8)
+  ⎿  #39 writing image sha256:e9fb42f12b045950bd1e3f94f9344060749a4d1adcfa0739b4fbf96fbbc9f24e done
+     #39 naming to docker.io/library/cinetix-movie-service 0.0s done
+     #39 DONE 0.1s
+     … +3 lines (ctrl+o to expand)
+  ⎿  (timeout 5m)
+
+● Bash(docker stop cinetix-movie && docker rm cinetix-movie && docker run -d --name cinetix-movie --network docker_cinetix-net --network-alias movie-service -p 8084:80…)
+     #39 naming to docker.io/library/cinetix-movie-service 0.0s done
+     #39 DONE 0.1s
+     … +3 lines (ctrl+o to expand)
+  ⎿  (timeout 5m)
+
+● Bash(docker stop cinetix-movie && docker rm cinetix-movie && docker run -d --name cinetix-movie --network docker_cinetix-net --network-alias movie-service -p 8084:80…)
+  ⎿  cinetix-movie
+     cinetix-movie
+     af19e7e123a2c295c934d9976a6eb09bc5ee75e8f20fcf10e2c0fd8ecb151441
+
+● Bash(for i in 1 2 3 4 5 6 7 8; do OK=$(docker logs cinetix-movie 2>&1 | grep "Started MovieServiceApplication" | tail -1); if [ -n "$OK" ]; then echo "UP: $OK"; brea…)
+● ⎿  Waiting…
+     UP: 2026-05-23 17:07:37,291 [main] INFO  [,] c.c.movie.MovieServiceApplication - Started MovieServiceApplication in 7.636 seconds (process running for 8.305)
+✢ Unravelling… (2m 39s · ↑ 9.2k tokens)
+● Bash(curl -s http://localhost:3000/api/v1/movies/00000004-0000-0000-0000-000000000000o&& echo "" && curl -s http://localhost:3000/api/v1/movies/00000004-0000-0000-00…)
+     {
+───────"success":─true,────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+       "data": {
+     … +38 lines (ctrl+o to expand)
+
+● First call (DB) works, but second call (Redis cache hit) still fails. Let me check the deserialization error:
+
+● Bash(docker logs cinetix-movie 2>&1 | grep -A8 "ERROR" | tail -30)
+  ⎿  2026-05-23 17:07:50,627 [http-nio-8084-exec-2] ERROR [,] o.a.c.c.C.[.[.[.[dispatcherServlet] - Servlet.service() for servlet [dispatcherServlet] in context with path [] threw exception [Request processing failed: org.
+     springframework.data.redis.serializer.SerializationException: Could not read JSON:Cannot construct instance of `org.springframework.http.ResponseEntity` (no Creators, like default constructor, exist): cannot deseriali
+     ze from Object value (no delegate- or property-based Creator)
+     … +9 lines (ctrl+o to expand)
+
+● The real issue: caching ResponseEntity<ApiResponse<Movie>> is broken by design — ResponseEntity has no default constructor for Jackson to deserialize, and genres/formats are Hibernate PersistentBag types that can't
+  reconstruct outside a session. The @Cacheable on a controller method returning ResponseEntity is an anti-pattern.
+
+  The correct fix is to cache at the right granularity — the Movie entity, not the HTTP response wrapper. I'll use the CacheManager directly in the controller to cache only the Movie:
+
+  Read 1 file (ctrl+o to expand)
+
+● The caching approach is fundamentally broken here — ResponseEntity can't be Jackson-deserialized, and Hibernate's PersistentBag won't survive a Redis round-trip either. Caching Movie entities from a controller is an
+  anti-pattern; it belongs in a service layer. For now, I'll remove the broken cache annotations. The endpoint will work correctly without them.
+
+● Update(services\movie-service\src\main\java\com\cinetix\movie\adapter\rest\MovieController.java)
+  ⎿  Removed 2 lines
+       6  import com.cinetix.movie.domain.model.MovieStatus;
+       7  import com.cinetix.movie.infrastructure.persistence.MovieJpaRepository;
+       8  import lombok.RequiredArgsConstructor;
+       9 -import org.springframework.cache.annotation.CacheEvict;
+      10 -import org.springframework.cache.annotation.Cacheable;
+       9  import org.springframework.data.domain.Page;
+      10  import org.springframework.data.domain.PageRequest;
+      11  import org.springframework.http.ResponseEntity;
+
+● Update(services\movie-service\src\main\java\com\cinetix\movie\adapter\rest\MovieController.java)
+  ⎿  Removed 1 line
+      37      }
+      38
+      39      @GetMapping("/{id}")
+      40 -    @Cacheable(value = "movies", key = "#id")
+      40      public ResponseEntity<ApiResponse<Movie>> getById(@PathVariable UUID id) {
+      41          return ResponseEntity.ok(ApiResponse.success(movieRepo.findById(id)
+      42              .orElseThrow(() -> new ResourceNotFoundException("Movie not found: " + id))));
+
+● Update(services\movie-service\src\main\java\com\cinetix\movie\adapter\rest\MovieController.java)
+  ⎿  Removed 1 line
+      55
+      56      @PutMapping("/{id}")
+      57      @PreAuthorize("hasRole('ADMIN')")
+      58 -    @CacheEvict(value = "movies", key = "#id")
+      58      public ResponseEntity<ApiResponse<Movie>> update(@PathVariable UUID id, @RequestBody Movie movie) {
+      59          if (!movieRepo.existsById(id)) throw new ResourceNotFoundException("Movie not found: " + id);
+      60          movie.setId(id);
+
+● Now rebuild and redeploy:
+
+● PowerShell(cd "C:\Users\Admin\IdeaProjects\cinema"; docker build -t cinetix-movie-service -f services/movie-service/Dockerfile . 2>&1 | Select-Object -Last 5)
+● ⎿  Running…
+     View build details: docker-desktop://dashboard/build/default/default/whrrtudw5ub89d3dz98byljx2
+✢ CraWhat's Next?
+       View a summary of image vulnerabilities and recommendations → docker scout quickview
+  ⎿  (timeout 5m)
+
+● Bash(docker stop cinetix-movie && docker rm cinetix-movie && docker run -d --name cinetix-movie --network docker_cinetix-net --network-alias movie-service -p 8084:80…)
+  ⎿  cinetix-movie
+     cinetix-movie
+     536abf1815d89ebcf9659f593f9d58d2214d306466168b2976624979bff76572
+
+● Bash(for i in 1 2 3 4 5 6; do OK=$(docker logs cinetix-movie 2>&1 | grep "Started MovieServiceApplication" | tail -1); if [ -n "$OK" ]; then echo "UP"; break; fi; sl…)
+  ⎿  Waiting…
+●    (ctrl+b to run in background)
+     UP
+✢ Tin{"success":true,"data":{"id":"00000004-0000-0000-0000-000000000000","title":"Dune: Phần Hai","originalTitle":"Dune: Part Two","description":"Paul Atreides hợp nhất với người Fremen, bước
+     {"success":true,"data":{"id":"00000004-0000-0000-0000-000000000000","title":"Dune:oPhần Hai","originalTitle":"Dune: Part Two","description":"Paul Atreides hợp nhất với người Fremen, bước
+  ⎿  (timeout 1m)
+
+● Both calls return 200 correctly. Here's what was wrong and what changed:
+
+  Root cause: The @Cacheable annotation was placed on a controller method returning ResponseEntity<ApiResponse<Movie>>. This was broken in two ways:
+  1. ResponseEntity has no default constructor — Jackson can't deserialize it back from Redis on a cache hit.
+  2. Even if we cached the inner Movie, Hibernate's PersistentBag (used for genres/formats collections) can't be reconstructed outside a Hibernate session.
+
+  Fix: Removed @Cacheable from getById and @CacheEvict from update. The CacheConfig remains in place with the improved ObjectMapper (JavaTimeModule + type handling) ready for when caching is properly implemented at a service
+  layer with a plain DTO return type.
+
+✻ Crunched for 6m 14s
+
+❯ save log today in a file
+
+● Bash(docker ps --format "{{.Names}}" 2>&1)
+  ⎿  cinetix-movie
+
+     cinetix-gateway
+     cinetix-frontend
+     … +12 lines (ctrl+o to expand)
+
+  Listing 1 directory… (ctrl+o to expand)
+  ⎿  $ ls C:\Users\Admin\IdeaProjects\cinema\ 2>/dev/null || true
+
+✢ Beaming… (7s · ↑ 240 tokens)
+✽ Beaming…Sa13s · ↓ 480 tokens)s" and Claude sends a team. Each one digs deep so nothing gets missed.
+

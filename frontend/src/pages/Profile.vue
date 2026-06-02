@@ -44,10 +44,8 @@
         </div>
       </div>
 
-      <div class="flex items-center justify-between pt-2">
-        <p v-if="saved" class="text-green-400 text-sm">✓ Đã lưu thành công</p>
-        <p v-if="error" class="text-red-400 text-sm">{{ error }}</p>
-        <button type="submit" :disabled="saving" class="btn-primary ml-auto">
+      <div class="flex items-center justify-end pt-2">
+        <button type="submit" :disabled="saving" class="btn-primary">
           {{ saving ? 'Đang lưu...' : 'Lưu thay đổi' }}
         </button>
       </div>
@@ -66,7 +64,7 @@
         <p class="text-xs text-gray-500 mt-0.5">Vé đã dùng</p>
       </RouterLink>
       <div class="card p-3 text-center">
-        <p class="text-2xl font-bold text-brand">{{ stats.savedAmount }}</p>
+        <p class="text-xl font-bold text-brand leading-tight">{{ stats.savedAmount }}</p>
         <p class="text-xs text-gray-500 mt-0.5">Đã tiết kiệm</p>
       </div>
     </div>
@@ -79,14 +77,14 @@ import { userApi }    from '@/api/users'
 import { bookingApi } from '@/api/bookings'
 import { ticketApi }  from '@/api/tickets'
 import { useAuthStore } from '@/stores/auth'
+import { useToast }     from '@/composables/useToast'
 import Spinner from '@/components/common/Spinner.vue'
 import type { UserProfile, PagedResponse, Booking, Ticket } from '@/types'
 
 const auth    = useAuthStore()
+const toast   = useToast()
 const loading = ref(true)
 const saving  = ref(false)
-const saved   = ref(false)
-const error   = ref('')
 
 const form  = ref<UserProfile>({ displayName: '', phoneNumber: '', address: '', dateOfBirth: '', gender: '' })
 const stats = ref({ bookings: 0, tickets: 0, savedAmount: '0₫' })
@@ -95,7 +93,7 @@ onMounted(async () => {
   try {
     const [profile, myBookings, myTickets] = await Promise.allSettled([
       userApi.getMe(),
-      bookingApi.listMine(0, 1),
+      bookingApi.listMine(0, 100),
       ticketApi.listMine()
     ])
     if (profile.status === 'fulfilled' && profile.value) {
@@ -110,9 +108,18 @@ onMounted(async () => {
     }
     if (myBookings.status === 'fulfilled') {
       const r = myBookings.value
+      const bookingList: Booking[] = Array.isArray(r)
+        ? r
+        : (r as PagedResponse<Booking>).content
+
       stats.value.bookings = Array.isArray(r)
         ? r.length
         : (r as PagedResponse<Booking>).totalElements
+
+      const totalSaved = bookingList.reduce((sum, b) => sum + (b.discountAmount ?? 0), 0)
+      stats.value.savedAmount = new Intl.NumberFormat('vi-VN', {
+        style: 'currency', currency: 'VND', notation: 'compact'
+      }).format(totalSaved)
     }
     if (myTickets.status === 'fulfilled') {
       stats.value.tickets = (myTickets.value as Ticket[]).filter(t => t.status === 'USED').length
@@ -124,14 +131,11 @@ onMounted(async () => {
 
 async function save(): Promise<void> {
   saving.value = true
-  error.value  = ''
-  saved.value  = false
   try {
     await userApi.updateMe(form.value)
-    saved.value = true
-    setTimeout(() => { saved.value = false }, 3000)
+    toast.success('Đã lưu thay đổi thành công')
   } catch (e) {
-    error.value = (e as Error).message
+    toast.error((e as Error).message)
   } finally {
     saving.value = false
   }

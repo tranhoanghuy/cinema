@@ -2,6 +2,8 @@ package com.cinetix.movie.domain.model;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.Fetch;
+import org.hibernate.annotations.FetchMode;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -60,15 +62,17 @@ public class Movie {
     @Builder.Default
     private MovieStatus status = MovieStatus.COMING_SOON;
 
-    @ElementCollection
+    @ElementCollection(fetch = jakarta.persistence.FetchType.EAGER)
     @CollectionTable(name = "movie_genres", joinColumns = @JoinColumn(name = "movie_id"))
     @Column(name = "genre")
+    @Fetch(FetchMode.SUBSELECT)
     @Builder.Default
     private List<String> genres = new ArrayList<>();
 
-    @ElementCollection
+    @ElementCollection(fetch = jakarta.persistence.FetchType.EAGER)
     @CollectionTable(name = "movie_formats", joinColumns = @JoinColumn(name = "movie_id"))
     @Column(name = "format")
+    @Fetch(FetchMode.SUBSELECT)
     @Builder.Default
     private List<String> formats = new ArrayList<>();
 

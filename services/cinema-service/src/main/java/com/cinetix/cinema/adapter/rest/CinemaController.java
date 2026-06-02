@@ -19,6 +19,7 @@ public class CinemaController {
 
     private final CinemaJpaRepository  cinemaRepo;
     private final ScreenJpaRepository  screenRepo;
+    private final ComboRepository      comboRepo;
 
     @GetMapping
     public ResponseEntity<ApiResponse<List<Cinema>>> list(@RequestParam(required = false) String city) {
@@ -52,5 +53,10 @@ public class CinemaController {
             .orElseThrow(() -> new ResourceNotFoundException("Cinema not found: " + id));
         screen.setCinema(cinema);
         return ResponseEntity.status(201).body(ApiResponse.success(screenRepo.save(screen)));
+    }
+
+    @GetMapping("/combos")
+    public ResponseEntity<ApiResponse<List<Combo>>> listCombos() {
+        return ResponseEntity.ok(ApiResponse.success(comboRepo.findByActiveTrueOrderBySortOrderAsc()));
     }
 }

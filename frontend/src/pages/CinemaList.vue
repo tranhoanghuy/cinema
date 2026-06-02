@@ -30,7 +30,7 @@
           {{ c.address }}, {{ c.city }}
         </p>
         <div v-if="c.phone" class="text-xs text-gray-500">📞 {{ c.phone }}</div>
-        <RouterLink :to="{ name: 'Home', query: { cinema: c.id } }"
+        <RouterLink :to="{ name: 'CinemaDetail', params: { id: c.id } }"
                     class="btn-ghost text-xs py-1.5 mt-1 w-full">
           Xem lịch chiếu
         </RouterLink>

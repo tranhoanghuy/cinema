@@ -57,6 +57,7 @@ public class GetBookingUseCaseImpl implements GetBookingUseCase {
                 null,   // showtimeStart — not available in booking write model
                 seats,
                 b.getSubtotal().toLong(),
+                b.getComboTotal().toLong(),
                 b.getDiscountAmount().toLong(),
                 b.getFinalAmount().toLong(),
                 b.getCurrency(),

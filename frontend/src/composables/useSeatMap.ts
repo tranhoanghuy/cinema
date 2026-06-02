@@ -5,9 +5,10 @@ import { showtimeApi } from '@/api/showtimes'
 import type { SeatStatus } from '@/types'
 
 export function useSeatMap(showtimeId: string) {
-  const seats   = ref<SeatStatus[]>([])
-  const loading = ref(true)
-  const error   = ref<string | null>(null)
+  const seats    = ref<SeatStatus[]>([])
+  const loading  = ref(true)
+  const error    = ref<string | null>(null)
+  const wsError  = ref(false)
   let stompClient: Client | null = null
 
   async function load(): Promise<void> {
@@ -27,15 +28,22 @@ export function useSeatMap(showtimeId: string) {
       webSocketFactory: () => new SockJS('/ws/showtime/ws') as any,
       reconnectDelay: 5000,
       onConnect: () => {
+        wsError.value = false
         stompClient!.subscribe(`/topic/showtime/${showtimeId}/seats`, msg => {
-          const update = JSON.parse(msg.body) as Pick<SeatStatus, 'seatId' | 'status'>
-          const idx = seats.value.findIndex(s => s.seatId === update.seatId)
-          if (idx !== -1) {
-            seats.value[idx] = { ...seats.value[idx], status: update.status }
+          const update = JSON.parse(msg.body) as {
+            seatIds: string[]
+            status: SeatStatus['status']
+          }
+          for (const seatId of update.seatIds) {
+            const idx = seats.value.findIndex(s => s.seatId === seatId)
+            if (idx !== -1) {
+              seats.value[idx] = { ...seats.value[idx], status: update.status }
+            }
           }
         })
       },
-      onStompError: () => { /* silently degrade */ }
+      onStompError: () => { wsError.value = true },
+      onWebSocketError: () => { wsError.value = true }
     })
     stompClient.activate()
   }
@@ -61,5 +69,5 @@ export function useSeatMap(showtimeId: string) {
 
   onUnmounted(disconnect)
 
-  return { seats, loading, error, load, connectWs, disconnect, seatsByRow }
+  return { seats, loading, error, wsError, load, connectWs, disconnect, seatsByRow }
 }

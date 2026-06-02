@@ -46,6 +46,9 @@ public class Booking extends AggregateRoot<BookingId> {
     @Column(name = "subtotal", nullable = false)
     private long subtotalValue;
 
+    @Column(name = "combo_total", nullable = false)
+    private long comboTotalValue = 0L;
+
     @Column(name = "discount_amount", nullable = false)
     private long discountAmountValue = 0L;
 
@@ -89,13 +92,15 @@ public class Booking extends AggregateRoot<BookingId> {
     public static Booking initiate(CustomerId customerId, ShowtimeId showtimeId,
                                     UUID cinemaId, UUID movieId,
                                     List<SeatSelection> selections, String paymentMethod,
-                                    Clock clock) {
+                                    long comboTotal, Clock clock) {
         Objects.requireNonNull(customerId);
         Objects.requireNonNull(showtimeId);
         if (selections == null || selections.isEmpty())
             throw new IllegalArgumentException("At least one seat required");
         if (selections.size() > MAX_SEATS)
             throw new IllegalArgumentException("Max " + MAX_SEATS + " seats per booking");
+        if (comboTotal < 0)
+            throw new IllegalArgumentException("Combo total cannot be negative");
 
         var b = new Booking();
         b.id            = BookingId.generate();
@@ -110,8 +115,9 @@ public class Booking extends AggregateRoot<BookingId> {
         b.expiresAt     = b.createdAt.plus(TTL);
 
         selections.forEach(s -> b.items.add(BookingItem.of(b, s.seatId(), s.seatCode(), s.category(), s.price())));
-        b.subtotalValue  = b.items.stream().mapToLong(i -> i.getPrice().toLong()).sum();
-        b.finalAmountValue = b.subtotalValue;
+        b.subtotalValue    = b.items.stream().mapToLong(i -> i.getPrice().toLong()).sum();
+        b.comboTotalValue  = comboTotal;
+        b.finalAmountValue = b.subtotalValue + comboTotal;
         b.registerEvent(new BookingInitiatedEvent(UUID.randomUUID(), b.id, customerId, showtimeId, b.createdAt));
         return b;
     }
@@ -123,8 +129,8 @@ public class Booking extends AggregateRoot<BookingId> {
         transition(BookingStatus.VOUCHER_APPLIED, at);
         this.appliedVoucher    = code;
         this.discountAmountValue = discount.toLong();
-        this.finalAmountValue  = subtotalValue - discountAmountValue;
-        if (finalAmountValue < 0) throw new IllegalArgumentException("Discount exceeds subtotal");
+        this.finalAmountValue  = subtotalValue + comboTotalValue - discountAmountValue;
+        if (finalAmountValue < 0) throw new IllegalArgumentException("Discount exceeds total");
     }
 
     public void markPaymentPending(PaymentId paymentId, String paymentUrl, Instant at) {
@@ -171,6 +177,7 @@ public class Booking extends AggregateRoot<BookingId> {
         return items.stream().map(BookingItem::getSeatId).toList();
     }
     public Money getSubtotal()        { return Money.ofVnd(subtotalValue); }
+    public Money getComboTotal()      { return Money.ofVnd(comboTotalValue); }
     public Money getFinalAmount()     { return Money.ofVnd(finalAmountValue); }
     public Money getDiscountAmount()  { return Money.ofVnd(discountAmountValue); }
 

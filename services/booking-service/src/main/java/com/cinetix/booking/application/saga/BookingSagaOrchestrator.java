@@ -47,6 +47,7 @@ public class BookingSagaOrchestrator {
                 cmd.movieId(),
                 cmd.selections(),
                 cmd.paymentMethod(),
+                cmd.comboTotal(),
                 clock
         );
 
