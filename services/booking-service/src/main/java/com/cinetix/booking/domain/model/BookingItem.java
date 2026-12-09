@@ -50,6 +50,8 @@ public class BookingItem {
         return item;
     }
 
+    void reprice(Money serverPrice) { this.unitPrice = serverPrice.toLong(); }
+
     public SeatId getSeatId() { return SeatId.of(seatId); }
     public Money getPrice()   { return Money.ofVnd(unitPrice); }
 }

@@ -37,5 +37,6 @@ public interface ShowtimePort {
         }
     }
 
-    record HeldSeat(String seatId, String seatCode, String category) {}
+    /** price is the authoritative server-side price from showtime-service. */
+    record HeldSeat(String seatId, String seatCode, String category, Money price) {}
 }

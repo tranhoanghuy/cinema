@@ -54,6 +54,8 @@ Các lớp phòng thủ, từ trên xuống:
 
 Ý cần nói: kiểm tra trong code (`isUsable()`) chỉ để trả thông báo lỗi dễ hiểu. **Database mới là nơi thực thi tính atomic.** Đọc-rồi-ghi (`find → check → save`) luôn bị race condition.
 
+**Không bao giờ tin giá từ client (A7):** client chỉ gửi *ý định* (ghế nào, combo nào, số lượng); server tự tính tiền từ nguồn đáng tin. Trong project, showtime-service trả giá ghế ngay trong response `HoldSeats`, nên không tốn thêm round-trip. Giá client gửi lên chỉ còn để hiển thị. Thiếu giá cho một ghế thì fail-closed (nhả ghế, báo lỗi) thay vì dùng giá client.
+
 Các câu hỏi đào sâu thường gặp:
 - *Vì sao không dùng `SELECT FOR UPDATE`?* Giữ lock DB trong suốt 10 phút chờ thanh toán là không thể. Redis TTL đóng vai một "lease".
 - *Redis chết thì sao?* Hold mất, nhưng guard ở DB vẫn chặn được double-booking. Có thể nói thêm về Redlock và tranh luận an toàn của Martin Kleppmann (fencing token).

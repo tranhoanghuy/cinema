@@ -5,6 +5,7 @@ import com.cinetix.booking.domain.model.Booking;
 import com.cinetix.booking.domain.model.BookingStatus;
 import com.cinetix.booking.domain.model.valueobject.BookingId;
 import com.cinetix.booking.domain.model.valueobject.PaymentId;
+import com.cinetix.booking.domain.model.valueobject.SeatId;
 import com.cinetix.booking.domain.model.valueobject.SeatSelection;
 import com.cinetix.booking.domain.model.valueobject.VoucherCode;
 import com.cinetix.booking.domain.port.outbound.BookingRepository;
@@ -38,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -78,8 +80,14 @@ class BookingSagaOrchestratorTest {
             paymentPort, promotionPort, mock(EventPublisherPort.class),
             Clock.fixed(Instant.parse("2026-12-09T10:00:00Z"), ZoneOffset.UTC));
 
-        when(showtimePort.holdSeats(any(), any(), any(), anyInt()))
-            .thenReturn(HoldResult.success(Instant.parse("2026-12-09T10:10:00Z"), List.of(), 10));
+        // showtime-service is the price authority: it returns SEAT_PRICE for every requested seat.
+        when(showtimePort.holdSeats(any(), any(), any(), anyInt())).thenAnswer(inv -> {
+            List<SeatId> seatIds = inv.getArgument(1);
+            return HoldResult.success(Instant.parse("2026-12-09T10:10:00Z"), seatIds.stream()
+                .map(id -> new ShowtimePort.HeldSeat(id.value().toString(), "A1", "STANDARD",
+                    Money.ofVnd(SEAT_PRICE)))
+                .toList(), 10);
+        });
         when(promotionPort.validateVoucher(any(), any(), any(), any()))
             .thenReturn(VoucherResult.valid(VOUCHER_ID, "Summer", Money.ofVnd(DISCOUNT),
                 Money.ofVnd(SEAT_PRICE - DISCOUNT)));
@@ -90,10 +98,48 @@ class BookingSagaOrchestratorTest {
     }
 
     private static CreateBookingCommand commandWithVoucher() {
+        return command(SEAT_PRICE, "SUMMER50");
+    }
+
+    private static CreateBookingCommand command(long clientSeatPrice, String voucherCode) {
         return new CreateBookingCommand(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             UUID.randomUUID(),
-            List.of(SeatSelection.of(UUID.randomUUID().toString(), "A1", "STANDARD", SEAT_PRICE)),
-            "VNPAY", "SUMMER50", 0);
+            List.of(SeatSelection.of(UUID.randomUUID().toString(), "A1", "STANDARD", clientSeatPrice)),
+            "VNPAY", voucherCode, 0);
+    }
+
+    // ── A7: server-side pricing ───────────────────────────────────────────────
+
+    @Test
+    void start_ignoresClientSeatPrice_chargesServerPrice() {
+        saga.start(command(1, null)); // tampered client: 1 VND per seat
+
+        verify(paymentPort).initiatePayment(any(), any(),
+            argThat(m -> m.toLong() == SEAT_PRICE), anyString());
+        assertThat(saved.get().getSubtotal().toLong()).isEqualTo(SEAT_PRICE);
+        assertThat(saved.get().getItems().get(0).getPrice().toLong()).isEqualTo(SEAT_PRICE);
+    }
+
+    @Test
+    void start_validatesVoucherAgainstServerPrice() {
+        saga.start(command(1, "SUMMER50"));
+
+        verify(promotionPort).validateVoucher(any(), any(),
+            argThat(m -> m.toLong() == SEAT_PRICE), any());
+    }
+
+    @Test
+    void start_heldSeatWithoutServerPrice_releasesSeats_andFails() {
+        doReturn(HoldResult.success(Instant.parse("2026-12-09T10:10:00Z"), List.of(), 10))
+            .when(showtimePort).holdSeats(any(), any(), any(), anyInt());
+
+        assertThatThrownBy(() -> saga.start(command(SEAT_PRICE, null)))
+            .isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("SEAT_PRICE_UNAVAILABLE"));
+
+        verify(showtimePort).releaseSeats(any(), any(), any(), anyString());
+        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
     }
 
     @Test

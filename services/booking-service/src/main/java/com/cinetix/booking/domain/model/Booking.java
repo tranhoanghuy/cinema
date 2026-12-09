@@ -123,7 +123,16 @@ public class Booking extends AggregateRoot<BookingId> {
     }
 
     // ── Transitions ───────────────────────────────────────────────────────────
-    public void markSeatsHeld(Instant at) { transition(BookingStatus.SEATS_HELD, at); }
+    /** Seats are held; item prices are replaced by the authoritative server-side prices. */
+    public void markSeatsHeld(Map<SeatId, Money> serverPrices, Instant at) {
+        for (BookingItem item : items)
+            if (!serverPrices.containsKey(item.getSeatId()))
+                throw new IllegalArgumentException("No server price for seat " + item.getSeatId());
+        transition(BookingStatus.SEATS_HELD, at);
+        items.forEach(item -> item.reprice(serverPrices.get(item.getSeatId())));
+        this.subtotalValue    = items.stream().mapToLong(i -> i.getPrice().toLong()).sum();
+        this.finalAmountValue = subtotalValue + comboTotalValue;
+    }
 
     public void applyVoucher(VoucherCode code, Money discount, Instant at) {
         transition(BookingStatus.VOUCHER_APPLIED, at);

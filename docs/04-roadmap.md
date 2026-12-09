@@ -23,7 +23,9 @@
   - Booking CONFIRMED: bỏ qua.
   - Test nằm trong `BookingSagaOrchestratorTest`.
   - *Còn lại:* retry DLQ có backoff (gộp vào D3).
-- [ ] **A7.** Server tự tính giá (B-06).
+- [~] **A7.** Server tự tính giá (B-06).
+  - [x] Giá ghế: lấy từ response `HoldSeats` (showtime là nguồn giá), áp trước khi validate voucher và tạo payment. Test: `BookingSagaOrchestratorTest`, `ShowtimeGrpcAdapterTest`.
+  - [ ] Giá combo: cần `ComboCatalogPort` gọi cinema-service (gRPC mới hoặc REST `/cinemas/combos`), request chỉ gửi `comboId` + `quantity`.
 - [ ] **A8.** **Test (quan trọng nhất cho CV):**
   - Unit test: `Booking` state machine, `Money`, các transition không hợp lệ.
   - Unit test: `BookingSagaOrchestrator` với port mock, cover từng nhánh compensation.

@@ -8,6 +8,7 @@ import com.cinetix.booking.domain.model.valueobject.*;
 import com.cinetix.booking.domain.port.outbound.*;
 import com.cinetix.booking.infrastructure.persistence.SagaStateEntity;
 import com.cinetix.booking.infrastructure.persistence.SagaStateJpaRepository;
+import com.cinetix.common.domain.valueobject.Money;
 import com.cinetix.common.exception.BusinessException;
 import com.cinetix.common.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -17,7 +18,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
 
 import java.time.Clock;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -76,8 +79,21 @@ public class BookingSagaOrchestrator {
                     "Seats not available: " + String.join(",", f.unavailableSeats()));
         }
 
-        // HoldResult.Success path
-        booking.markSeatsHeld(clock.instant());
+        // HoldResult.Success path. showtime-service is the price authority: client-sent seat
+        // prices are only a display hint and are replaced here (A7 / B-06).
+        Map<SeatId, Money> serverPrices = ((ShowtimePort.HoldResult.Success) holdResult).heldSeats().stream()
+                .filter(s -> s.price() != null)
+                .collect(Collectors.toMap(s -> SeatId.of(s.seatId()),
+                        ShowtimePort.HeldSeat::price, (a, b) -> a));
+        if (!serverPrices.keySet().containsAll(booking.getSeatIds())) {
+            tryReleaseSeats(booking, "Seat price unavailable");
+            booking.fail("Seat price unavailable", clock.instant());
+            bookingRepository.save(booking);
+            eventPublisher.publishAll(booking.pullDomainEvents());
+            updateSaga(booking.getId(), SagaStep.COMPENSATED, "SEAT_PRICE_UNAVAILABLE");
+            throw new BusinessException("SEAT_PRICE_UNAVAILABLE", "Could not price the held seats");
+        }
+        booking.markSeatsHeld(serverPrices, clock.instant());
         updateSaga(booking.getId(), SagaStep.HOLD_SEATS, null);
 
         // Step 6: Validate voucher (optional)

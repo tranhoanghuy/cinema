@@ -4,6 +4,7 @@ import com.cinetix.booking.domain.model.valueobject.BookingId;
 import com.cinetix.booking.domain.model.valueobject.SeatId;
 import com.cinetix.booking.domain.model.valueobject.ShowtimeId;
 import com.cinetix.booking.domain.port.outbound.ShowtimePort;
+import com.cinetix.common.domain.valueobject.Money;
 import com.cinetix.common.exception.BusinessException;
 import com.cinetix.grpc.showtime.v1.ConfirmSeatsRequest;
 import com.cinetix.grpc.showtime.v1.ConfirmSeatsResponse;
@@ -56,7 +57,8 @@ public class ShowtimeGrpcAdapter implements ShowtimePort {
                     success.getExpiresAt().getSeconds(),
                     success.getExpiresAt().getNanos());
             List<ShowtimePort.HeldSeat> heldSeats = success.getHeldSeatsList().stream()
-                    .map(s -> new ShowtimePort.HeldSeat(s.getSeatId(), s.getSeatCode(), s.getCategory()))
+                    .map(s -> new ShowtimePort.HeldSeat(s.getSeatId(), s.getSeatCode(), s.getCategory(),
+                            Money.ofVnd(s.getPrice().getAmountMinorUnits())))
                     .toList();
             return HoldResult.success(expiresAt, heldSeats, success.getRemainingSeats());
         } else {
