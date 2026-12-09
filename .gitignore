@@ -1,11 +1,11 @@
 # ===== Maven =====
 target/
-!.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
 *.jar
 *.war
 *.ear
+!.mvn/wrapper/maven-wrapper.jar
 *.class
 
 # ===== IntelliJ IDEA =====
@@ -44,7 +44,7 @@ pnpm-debug.log*
 docker-compose.override.yml
 
 # ===== Logs =====
-logs/
+logs
 *.log
 
 # ===== OS =====
@@ -61,3 +61,7 @@ surefire-reports/
 
 # ===== gRPC generated sources (keep protos, ignore compiled stubs) =====
 libs/cinetix-grpc-stubs/target/
+
+# ===== Local notes / Claude local settings =====
+note
+.claude/settings.local.json
