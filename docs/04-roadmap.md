@@ -8,7 +8,15 @@
 - [x] **A1.** Sửa B-01: relay gửi raw JSON bytes. Đã có unit test hồi quy ở 3 service. *(Chưa kiểm tra trên RabbitMQ UI vì Docker chưa chạy.)*
 - [x] **A2.** Bind DLQ vào DLX (B-02), có test. *(Chưa làm: alert hoặc metric khi DLQ có message. Tạm thời xem trên RabbitMQ UI. Có thể gộp vào E3.)*
 - [ ] **A3.** Đưa logic relay vào `libs/cinetix-outbox` (auto-config) thay vì copy-paste ở 3 service. Thêm `SELECT ... FOR UPDATE SKIP LOCKED`, publisher confirms, backoff (B-39).
-- [ ] **A4.** Consumer idempotency: dùng bảng `processed_events(message_id PK)` đã có. Insert trong cùng transaction với xử lý nghiệp vụ; nếu trùng thì ack và bỏ qua. Áp dụng cho booking, ticket, notification (B-16).
+- [x] **A4.** Consumer idempotency (inbox) ở booking, ticket, notification. Chi tiết:
+  - `ProcessedEventStore.markIfFirst` dùng `INSERT ... ON CONFLICT DO NOTHING` trên `processed_events(event_id, consumer_group)`. Ticket và notification có thêm migration V2.
+  - Consumer gói việc đánh dấu và xử lý nghiệp vụ trong cùng một `TransactionTemplate`, chỉ ack sau khi commit.
+  - Message không có `messageId` thì đưa vào DLQ.
+  - Test consumer là unit test (đã chạy). Test store dùng Testcontainers, **đang skip vì Docker tắt, cần chạy lại khi có Docker**.
+  - Còn lại:
+    - UNIQUE(booking_id, seat_id) cho ticket để phòng thủ nhiều lớp.
+    - Job dọn `processed_events` cũ.
+    - Email là side effect bên ngoài nên vẫn có thể gửi lại nếu crash ngay trước khi commit.
 - [ ] **A5.** Sửa các adapter compensation: refund (B-03), void/redeem voucher (B-04). Saga gọi `redeemVoucher` sau khi CONFIRMED.
 - [ ] **A6.** Xử lý payment đến muộn (B-05): booking đã terminal thì refund; đã CONFIRMED thì ack và bỏ qua.
 - [ ] **A7.** Server tự tính giá (B-06).
