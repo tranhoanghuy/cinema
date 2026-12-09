@@ -42,6 +42,17 @@ Các lớp phòng thủ, từ trên xuống:
 3. **Optimistic lock** `@Version` trên showtime (khi giảm `available_seats`) và booking (race giữa expiry job và payment callback).
 4. **Ownership:** khi confirm phải chứng minh chính bookingId này đang giữ ghế (compare-and-delete bằng Lua).
 
+**Guarded UPDATE và `@Version` (đã áp dụng cho voucher ở B-23):**
+
+| | Guarded UPDATE (`UPDATE ... WHERE status='ACTIVE'`, kiểm tra số dòng bị ảnh hưởng) | Optimistic lock `@Version` |
+|---|---|---|
+| Phát hiện xung đột | Ngay tại câu lệnh, kết quả rõ ràng (0 hoặc 1 dòng) | Lúc flush hoặc commit, dưới dạng `OptimisticLockException` |
+| Phù hợp khi | Chuyển trạng thái đơn giản, counter (`current_uses + 1 WHERE < max`) | Aggregate phức tạp, sửa nhiều field theo invariant của domain |
+| Nhược điểm | Bỏ qua domain method; logic nằm trong câu SQL | Phải bắt exception và retry; khó map ra lỗi nghiệp vụ |
+| Ví dụ trong project | Redeem/void voucher, tăng/giảm `current_uses` | `Booking`, `Payment`, `Showtime` |
+
+Ý cần nói: kiểm tra trong code (`isUsable()`) chỉ để trả thông báo lỗi dễ hiểu. **Database mới là nơi thực thi tính atomic.** Đọc-rồi-ghi (`find → check → save`) luôn bị race condition.
+
 Các câu hỏi đào sâu thường gặp:
 - *Vì sao không dùng `SELECT FOR UPDATE`?* Giữ lock DB trong suốt 10 phút chờ thanh toán là không thể. Redis TTL đóng vai một "lease".
 - *Redis chết thì sao?* Hold mất, nhưng guard ở DB vẫn chặn được double-booking. Có thể nói thêm về Redlock và tranh luận an toàn của Martin Kleppmann (fencing token).

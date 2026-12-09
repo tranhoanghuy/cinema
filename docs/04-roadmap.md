@@ -17,7 +17,7 @@
     - UNIQUE(booking_id, seat_id) cho ticket để phòng thủ nhiều lớp.
     - Job dọn `processed_events` cũ.
     - Email là side effect bên ngoài nên vẫn có thể gửi lại nếu crash ngay trước khi commit.
-- [x] **A5.** Sửa refund (B-03) và void/redeem (B-04). **Quyết định thiết kế:** giữ chỗ voucher (redeem) ngay sau validate, trước khi thanh toán; mọi nhánh lỗi đều void, kể cả khi confirm ghế thất bại. Nếu redeem bị từ chối hoặc không rõ kết quả (timeout) thì void phòng hờ, release ghế rồi đánh FAILED. Test: `BookingSagaOrchestratorTest` và các test adapter. *Việc tiếp theo nên làm: B-23 (redeem atomic) để việc giữ chỗ thật sự an toàn khi có nhiều booking song song.*
+- [x] **A5.** Sửa refund (B-03) và void/redeem (B-04). **Quyết định thiết kế:** giữ chỗ voucher (redeem) ngay sau validate, trước khi thanh toán; mọi nhánh lỗi đều void, kể cả khi confirm ghế thất bại. Nếu redeem bị từ chối hoặc không rõ kết quả (timeout) thì void phòng hờ, release ghế rồi đánh FAILED. Test: `BookingSagaOrchestratorTest` và các test adapter. B-23 (redeem atomic) đã xong ngay sau đó bằng guarded UPDATE.
 - [ ] **A6.** Xử lý payment đến muộn (B-05): booking đã terminal thì refund; đã CONFIRMED thì ack và bỏ qua.
 - [ ] **A7.** Server tự tính giá (B-06).
 - [ ] **A8.** **Test (quan trọng nhất cho CV):**

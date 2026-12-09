@@ -2,6 +2,7 @@ package com.cinetix.promotion.infrastructure.persistence;
 
 import com.cinetix.promotion.domain.model.Promotion;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -17,4 +18,16 @@ public interface PromotionJpaRepository extends JpaRepository<Promotion, UUID> {
     List<Promotion> findActivePromotions(@Param("now") Instant now,
                                           @Param("cinemaId") UUID cinemaId,
                                           @Param("movieId") UUID movieId);
+
+    /** Atomic increment that also enforces max_uses; returns 0 when the promotion is exhausted. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE Promotion p SET p.currentUses = p.currentUses + 1 " +
+           "WHERE p.id = :id AND p.currentUses < p.maxUses")
+    int incrementUsesIfAvailable(@Param("id") UUID id);
+
+    /** Atomic decrement, never below zero. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE Promotion p SET p.currentUses = p.currentUses - 1 " +
+           "WHERE p.id = :id AND p.currentUses > 0")
+    int decrementUses(@Param("id") UUID id);
 }
