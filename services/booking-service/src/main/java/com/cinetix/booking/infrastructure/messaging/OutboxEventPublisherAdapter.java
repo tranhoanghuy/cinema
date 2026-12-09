@@ -9,12 +9,16 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageBuilder;
+import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 
@@ -58,13 +62,16 @@ public class OutboxEventPublisherAdapter implements EventPublisherPort {
 
         pending.forEach(event -> {
             try {
-                rabbitTemplate.convertAndSend(EXCHANGE, event.getEventType(),
-                    event.getPayload().toString(), msg -> {
-                        msg.getMessageProperties().setMessageId(event.getId().toString());
-                        msg.getMessageProperties().setContentType("application/json");
-                        msg.getMessageProperties().setHeader("eventType", event.getEventType());
-                        return msg;
-                    });
+                // Send raw JSON bytes: payload is already JSON, so it must bypass the
+                // Jackson message converter (which would re-encode it as a JSON string literal).
+                Message message = MessageBuilder
+                    .withBody(objectMapper.writeValueAsBytes(event.getPayload()))
+                    .setContentType(MessageProperties.CONTENT_TYPE_JSON)
+                    .setContentEncoding(StandardCharsets.UTF_8.name())
+                    .setMessageId(event.getId().toString())
+                    .setHeader("eventType", event.getEventType())
+                    .build();
+                rabbitTemplate.send(EXCHANGE, event.getEventType(), message);
                 outboxRepo.markProcessed(event.getId(), Instant.now());
             } catch (Exception e) {
                 log.error("Failed to relay outbox event {}: {}", event.getId(), e.getMessage());
