@@ -10,7 +10,8 @@ public interface PaymentPort {
     PaymentResult initiatePayment(BookingId bookingId, CustomerId customerId,
                                    Money amount, String method);
 
-    void refundPayment(PaymentId paymentId, String reason);
+    /** Refunds {@code amount} of a completed payment. Throws if the payment service rejects it. */
+    void refundPayment(PaymentId paymentId, BookingId bookingId, Money amount, String reason);
 
     sealed interface PaymentResult permits PaymentResult.Success, PaymentResult.Failure {
         record Success(String paymentId, String paymentUrl, String pspProvider)

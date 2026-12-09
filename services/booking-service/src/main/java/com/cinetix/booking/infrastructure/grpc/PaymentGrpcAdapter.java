@@ -10,6 +10,7 @@ import com.cinetix.grpc.payment.v1.InitiatePaymentResponse;
 import com.cinetix.grpc.payment.v1.InitiatePaymentSuccess;
 import com.cinetix.grpc.payment.v1.PaymentServiceGrpc;
 import com.cinetix.grpc.payment.v1.RefundPaymentRequest;
+import com.cinetix.grpc.payment.v1.RefundPaymentResponse;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import lombok.extern.slf4j.Slf4j;
 import net.devh.boot.grpc.client.inject.GrpcClient;
@@ -70,18 +71,26 @@ public class PaymentGrpcAdapter implements PaymentPort {
     }
 
     @Override
-    public void refundPayment(PaymentId paymentId, String reason) {
-        try {
-            RefundPaymentRequest request = RefundPaymentRequest.newBuilder()
-                    .setPaymentId(paymentId.toString())
-                    .setReason(reason)
-                    .setIdempotencyKey(paymentId + "-refund")
-                    .build();
+    public void refundPayment(PaymentId paymentId, BookingId bookingId, Money amount, String reason) {
+        RefundPaymentRequest request = RefundPaymentRequest.newBuilder()
+                .setPaymentId(paymentId.toString())
+                .setBookingId(bookingId.toString())
+                .setRefundAmount(com.cinetix.grpc.common.v1.Money.newBuilder()
+                        .setAmountMinorUnits(amount.toLong())
+                        .setCurrency("VND")
+                        .build())
+                .setReason(reason)
+                .setIdempotencyKey(paymentId + "-refund")
+                .build();
 
-            stub.withDeadlineAfter(DEADLINE_MS, TimeUnit.MILLISECONDS)
-                    .refundPayment(request);
-        } catch (Exception e) {
-            log.error("refundPayment failed for paymentId={}: {}", paymentId, e.getMessage(), e);
+        RefundPaymentResponse response = stub
+                .withDeadlineAfter(DEADLINE_MS, TimeUnit.MILLISECONDS)
+                .refundPayment(request);
+
+        if (!response.hasSuccess()) {
+            // Surface the failure: the caller decides how to compensate (never swallow a failed refund).
+            throw new IllegalStateException("Refund rejected for payment " + paymentId + ": "
+                    + response.getError().getCode() + " - " + response.getError().getMessage());
         }
     }
 }

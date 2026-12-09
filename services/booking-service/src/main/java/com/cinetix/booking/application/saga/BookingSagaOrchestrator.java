@@ -101,6 +101,22 @@ public class BookingSagaOrchestrator {
             // VoucherResult.Valid path
             PromotionPort.VoucherResult.Valid v = (PromotionPort.VoucherResult.Valid) voucherResult;
             booking.applyVoucher(VoucherCode.of(cmd.voucherCode()), v.discountAmount(), clock.instant());
+
+            // Step 6b: Reserve the voucher now (reversible step, compensated by voidVoucher), so a
+            // single-use voucher cannot be spent by two concurrent bookings.
+            PromotionPort.RedeemResult redeemResult = promotionPort.redeemVoucher(
+                    booking.getAppliedVoucher(), v.voucherId(), booking.getId(),
+                    booking.getCustomerId(), v.discountAmount());
+
+            if (redeemResult instanceof PromotionPort.RedeemResult.Rejected rej) {
+                tryVoidVoucher(booking); // outcome may be unknown (timeout): release defensively
+                tryReleaseSeats(booking, "Voucher redemption failed: " + rej.errorCode());
+                booking.fail("Voucher redemption failed: " + rej.errorCode(), clock.instant());
+                bookingRepository.save(booking);
+                eventPublisher.publishAll(booking.pullDomainEvents());
+                updateSaga(booking.getId(), SagaStep.COMPENSATED, rej.errorCode());
+                throw new BusinessException(rej.errorCode(), rej.message());
+            }
             updateSaga(booking.getId(), SagaStep.VALIDATE_VOUCHER, null);
         }
 
@@ -150,6 +166,9 @@ public class BookingSagaOrchestrator {
             log.error("Failed to confirm seats for booking {}: {}", bookingId, e.getMessage(), e);
             booking.startCompensating("Seat confirmation failed", clock.instant());
             tryRefundPayment(booking);
+            if (booking.hasVoucher()) {
+                tryVoidVoucher(booking);
+            }
             booking.fail("Confirm seats failed", clock.instant());
             bookingRepository.save(booking);
             eventPublisher.publishAll(booking.pullDomainEvents());
@@ -223,9 +242,11 @@ public class BookingSagaOrchestrator {
 
     private void tryRefundPayment(Booking booking) {
         try {
-            paymentPort.refundPayment(booking.getPaymentId(), "Booking compensation");
+            paymentPort.refundPayment(booking.getPaymentId(), booking.getId(),
+                    booking.getFinalAmount(), "Booking compensation");
         } catch (Exception e) {
-            log.warn("Failed to refund payment for booking {}: {}", booking.getId(), e.getMessage(), e);
+            // Customer was charged but not refunded: needs retry / manual reconciliation (see roadmap D3).
+            log.error("Failed to refund payment for booking {}: {}", booking.getId(), e.getMessage(), e);
         }
     }
 

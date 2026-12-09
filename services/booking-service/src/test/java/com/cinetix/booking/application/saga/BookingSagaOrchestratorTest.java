@@ -1,0 +1,140 @@
+package com.cinetix.booking.application.saga;
+
+import com.cinetix.booking.application.dto.command.CreateBookingCommand;
+import com.cinetix.booking.domain.model.Booking;
+import com.cinetix.booking.domain.model.BookingStatus;
+import com.cinetix.booking.domain.model.valueobject.BookingId;
+import com.cinetix.booking.domain.model.valueobject.PaymentId;
+import com.cinetix.booking.domain.model.valueobject.SeatSelection;
+import com.cinetix.booking.domain.model.valueobject.VoucherCode;
+import com.cinetix.booking.domain.port.outbound.BookingRepository;
+import com.cinetix.booking.domain.port.outbound.EventPublisherPort;
+import com.cinetix.booking.domain.port.outbound.PaymentPort;
+import com.cinetix.booking.domain.port.outbound.PaymentPort.PaymentResult;
+import com.cinetix.booking.domain.port.outbound.PromotionPort;
+import com.cinetix.booking.domain.port.outbound.PromotionPort.RedeemResult;
+import com.cinetix.booking.domain.port.outbound.PromotionPort.VoucherResult;
+import com.cinetix.booking.domain.port.outbound.ShowtimePort;
+import com.cinetix.booking.domain.port.outbound.ShowtimePort.HoldResult;
+import com.cinetix.booking.infrastructure.persistence.SagaStateJpaRepository;
+import com.cinetix.common.domain.valueobject.Money;
+import com.cinetix.common.exception.BusinessException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** A5: voucher is reserved (redeemed) right after validation and voided on every failure path. */
+class BookingSagaOrchestratorTest {
+
+    private static final String VOUCHER_ID = UUID.randomUUID().toString();
+    private static final String PAYMENT_ID = UUID.randomUUID().toString();
+    private static final long SEAT_PRICE = 100_000;
+    private static final long DISCOUNT = 20_000;
+
+    private BookingRepository bookingRepository;
+    private ShowtimePort showtimePort;
+    private PaymentPort paymentPort;
+    private PromotionPort promotionPort;
+    private BookingSagaOrchestrator saga;
+    private final AtomicReference<Booking> saved = new AtomicReference<>();
+
+    @BeforeEach
+    void setUp() {
+        bookingRepository = mock(BookingRepository.class);
+        showtimePort = mock(ShowtimePort.class);
+        paymentPort = mock(PaymentPort.class);
+        promotionPort = mock(PromotionPort.class);
+        var sagaStateRepository = mock(SagaStateJpaRepository.class);
+        when(sagaStateRepository.findById(any())).thenReturn(Optional.empty());
+        when(bookingRepository.save(any())).thenAnswer(inv -> {
+            saved.set(inv.getArgument(0));
+            return inv.getArgument(0);
+        });
+        when(bookingRepository.findById(any())).thenAnswer(inv -> Optional.ofNullable(saved.get()));
+
+        saga = new BookingSagaOrchestrator(bookingRepository, sagaStateRepository, showtimePort,
+            paymentPort, promotionPort, mock(EventPublisherPort.class),
+            Clock.fixed(Instant.parse("2026-12-09T10:00:00Z"), ZoneOffset.UTC));
+
+        when(showtimePort.holdSeats(any(), any(), any(), anyInt()))
+            .thenReturn(HoldResult.success(Instant.parse("2026-12-09T10:10:00Z"), List.of(), 10));
+        when(promotionPort.validateVoucher(any(), any(), any(), any()))
+            .thenReturn(VoucherResult.valid(VOUCHER_ID, "Summer", Money.ofVnd(DISCOUNT),
+                Money.ofVnd(SEAT_PRICE - DISCOUNT)));
+        when(promotionPort.redeemVoucher(any(), any(), any(), any(), any()))
+            .thenReturn(new RedeemResult.Redeemed("red-1"));
+        when(paymentPort.initiatePayment(any(), any(), any(), any()))
+            .thenReturn(PaymentResult.success(PAYMENT_ID, "http://pay", "SIM"));
+    }
+
+    private static CreateBookingCommand commandWithVoucher() {
+        return new CreateBookingCommand(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+            UUID.randomUUID(),
+            List.of(SeatSelection.of(UUID.randomUUID().toString(), "A1", "STANDARD", SEAT_PRICE)),
+            "VNPAY", "SUMMER50", 0);
+    }
+
+    @Test
+    void start_withVoucher_redeemsValidatedVoucher_beforeInitiatingPayment() {
+        BookingId bookingId = saga.start(commandWithVoucher());
+
+        InOrder order = inOrder(promotionPort, paymentPort);
+        order.verify(promotionPort).validateVoucher(any(), any(), any(), any());
+        order.verify(promotionPort).redeemVoucher(eq(VoucherCode.of("SUMMER50")), eq(VOUCHER_ID),
+            eq(bookingId), any(), argThat(m -> m.toLong() == DISCOUNT));
+        order.verify(paymentPort).initiatePayment(any(), any(), any(), any());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.PAYMENT_PENDING);
+    }
+
+    @Test
+    void start_redeemRejected_compensatesAndFails_withoutInitiatingPayment() {
+        when(promotionPort.redeemVoucher(any(), any(), any(), any(), any()))
+            .thenReturn(new RedeemResult.Rejected("VOUCHER_NOT_USABLE", "already used"));
+
+        assertThatThrownBy(() -> saga.start(commandWithVoucher()))
+            .isInstanceOf(BusinessException.class)
+            .hasMessageContaining("already used");
+
+        verify(showtimePort).releaseSeats(any(), any(), any(), anyString());
+        // Redeem may have succeeded server-side despite a client error (e.g. timeout): void defensively.
+        verify(promotionPort).voidVoucher(eq(VoucherCode.of("SUMMER50")), any());
+        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
+    }
+
+    @Test
+    void onPaymentConfirmed_seatConfirmFails_refundsChargedAmount_andVoidsVoucher() {
+        BookingId bookingId = saga.start(commandWithVoucher());
+        doThrow(new IllegalStateException("showtime down"))
+            .when(showtimePort).confirmSeats(any(), any(), any());
+
+        saga.onPaymentConfirmed(bookingId.value());
+
+        verify(paymentPort).refundPayment(eq(PaymentId.of(PAYMENT_ID)), eq(bookingId),
+            argThat(m -> m.toLong() == SEAT_PRICE - DISCOUNT), anyString());
+        verify(promotionPort).voidVoucher(eq(VoucherCode.of("SUMMER50")), eq(bookingId));
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
+    }
+}
