@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -33,6 +34,7 @@ public class BookingSagaOrchestrator {
     private final ShowtimePort showtimePort;
     private final PaymentPort paymentPort;
     private final PromotionPort promotionPort;
+    private final ComboCatalogPort comboCatalogPort;
     private final EventPublisherPort eventPublisher;
     private final Clock clock;
 
@@ -42,6 +44,9 @@ public class BookingSagaOrchestrator {
      */
     @Transactional(noRollbackFor = BusinessException.class)
     public BookingId start(CreateBookingCommand cmd) {
+        // Step 0: price combos from the catalog before anything is created (A7 / B-06).
+        long comboTotal = priceCombos(cmd.combos());
+
         // Step 1: Create booking aggregate
         Booking booking = Booking.initiate(
                 CustomerId.of(cmd.customerId()),
@@ -50,7 +55,7 @@ public class BookingSagaOrchestrator {
                 cmd.movieId(),
                 cmd.selections(),
                 cmd.paymentMethod(),
-                cmd.comboTotal(),
+                comboTotal,
                 clock
         );
 
@@ -255,6 +260,19 @@ public class BookingSagaOrchestrator {
     }
 
     // ── Private helpers ──────────────────────────────────────────────────────
+
+    private long priceCombos(List<CreateBookingCommand.ComboOrder> combos) {
+        if (combos == null || combos.isEmpty()) return 0L;
+        Map<UUID, Money> prices = comboCatalogPort.activeComboPrices();
+        long total = 0L;
+        for (CreateBookingCommand.ComboOrder order : combos) {
+            Money price = prices.get(order.comboId());
+            if (price == null)
+                throw new BusinessException("COMBO_NOT_AVAILABLE", "Combo not available: " + order.comboId());
+            total = Math.addExact(total, Math.multiplyExact(price.toLong(), (long) order.quantity()));
+        }
+        return total;
+    }
 
     private void tryReleaseSeats(Booking booking, String reason) {
         try {

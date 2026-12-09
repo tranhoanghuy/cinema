@@ -9,6 +9,7 @@ import com.cinetix.booking.domain.model.valueobject.SeatId;
 import com.cinetix.booking.domain.model.valueobject.SeatSelection;
 import com.cinetix.booking.domain.model.valueobject.VoucherCode;
 import com.cinetix.booking.domain.port.outbound.BookingRepository;
+import com.cinetix.booking.domain.port.outbound.ComboCatalogPort;
 import com.cinetix.booking.domain.port.outbound.EventPublisherPort;
 import com.cinetix.booking.domain.port.outbound.PaymentPort;
 import com.cinetix.booking.domain.port.outbound.PaymentPort.PaymentResult;
@@ -28,6 +29,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -54,11 +56,14 @@ class BookingSagaOrchestratorTest {
     private static final String PAYMENT_ID = UUID.randomUUID().toString();
     private static final long SEAT_PRICE = 100_000;
     private static final long DISCOUNT = 20_000;
+    private static final UUID COMBO_ID = UUID.randomUUID();
+    private static final long COMBO_PRICE = 80_000;
 
     private BookingRepository bookingRepository;
     private ShowtimePort showtimePort;
     private PaymentPort paymentPort;
     private PromotionPort promotionPort;
+    private ComboCatalogPort comboCatalogPort;
     private BookingSagaOrchestrator saga;
     private final AtomicReference<Booking> saved = new AtomicReference<>();
 
@@ -68,6 +73,8 @@ class BookingSagaOrchestratorTest {
         showtimePort = mock(ShowtimePort.class);
         paymentPort = mock(PaymentPort.class);
         promotionPort = mock(PromotionPort.class);
+        comboCatalogPort = mock(ComboCatalogPort.class);
+        when(comboCatalogPort.activeComboPrices()).thenReturn(Map.of(COMBO_ID, Money.ofVnd(COMBO_PRICE)));
         var sagaStateRepository = mock(SagaStateJpaRepository.class);
         when(sagaStateRepository.findById(any())).thenReturn(Optional.empty());
         when(bookingRepository.save(any())).thenAnswer(inv -> {
@@ -77,7 +84,7 @@ class BookingSagaOrchestratorTest {
         when(bookingRepository.findById(any())).thenAnswer(inv -> Optional.ofNullable(saved.get()));
 
         saga = new BookingSagaOrchestrator(bookingRepository, sagaStateRepository, showtimePort,
-            paymentPort, promotionPort, mock(EventPublisherPort.class),
+            paymentPort, promotionPort, comboCatalogPort, mock(EventPublisherPort.class),
             Clock.fixed(Instant.parse("2026-12-09T10:00:00Z"), ZoneOffset.UTC));
 
         // showtime-service is the price authority: it returns SEAT_PRICE for every requested seat.
@@ -102,10 +109,43 @@ class BookingSagaOrchestratorTest {
     }
 
     private static CreateBookingCommand command(long clientSeatPrice, String voucherCode) {
+        return command(clientSeatPrice, voucherCode, List.of());
+    }
+
+    private static CreateBookingCommand command(long clientSeatPrice, String voucherCode,
+                                                List<CreateBookingCommand.ComboOrder> combos) {
         return new CreateBookingCommand(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             UUID.randomUUID(),
             List.of(SeatSelection.of(UUID.randomUUID().toString(), "A1", "STANDARD", clientSeatPrice)),
-            "VNPAY", voucherCode, 0);
+            "VNPAY", voucherCode, combos);
+    }
+
+    @Test
+    void start_pricesCombosFromCatalog() {
+        saga.start(command(SEAT_PRICE, null, List.of(new CreateBookingCommand.ComboOrder(COMBO_ID, 2))));
+
+        assertThat(saved.get().getComboTotal().toLong()).isEqualTo(2 * COMBO_PRICE);
+        verify(paymentPort).initiatePayment(any(), any(),
+            argThat(m -> m.toLong() == SEAT_PRICE + 2 * COMBO_PRICE), anyString());
+    }
+
+    @Test
+    void start_unknownOrInactiveCombo_isRejected_beforeHoldingSeats() {
+        var unknown = new CreateBookingCommand.ComboOrder(UUID.randomUUID(), 1);
+
+        assertThatThrownBy(() -> saga.start(command(SEAT_PRICE, null, List.of(unknown))))
+            .isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("COMBO_NOT_AVAILABLE"));
+
+        verify(showtimePort, never()).holdSeats(any(), any(), any(), anyInt());
+        verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void start_withoutCombos_doesNotCallCatalog() {
+        saga.start(command(SEAT_PRICE, null));
+
+        verify(comboCatalogPort, never()).activeComboPrices();
     }
 
     // ── A7: server-side pricing ───────────────────────────────────────────────

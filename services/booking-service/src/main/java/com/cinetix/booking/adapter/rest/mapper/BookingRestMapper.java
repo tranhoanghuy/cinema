@@ -18,10 +18,12 @@ public class BookingRestMapper {
             .map(s -> SeatSelection.of(s.seatId().toString(), s.seatCode(),
                                        s.category(), s.price()))
             .toList();
-        long comboTotal = req.combos() == null ? 0L :
-            req.combos().stream().mapToLong(CreateBookingRequest.ComboItem::subtotal).sum();
+        var combos = req.combos() == null ? java.util.List.<CreateBookingCommand.ComboOrder>of() :
+            req.combos().stream()
+                .map(c -> new CreateBookingCommand.ComboOrder(c.comboId(), c.quantity()))
+                .toList();
         return new CreateBookingCommand(userId, req.showtimeId(), req.cinemaId(),
-            req.movieId(), selections, req.paymentMethod(), req.voucherCode(), comboTotal);
+            req.movieId(), selections, req.paymentMethod(), req.voucherCode(), combos);
     }
 
     public CreateBookingResponse toCreateResponse(BookingDetailDto dto) {

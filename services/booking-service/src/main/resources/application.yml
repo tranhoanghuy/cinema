@@ -106,6 +106,8 @@ management:
         enabled: true
 
 cinetix:
+  cinema-service:
+    base-url: ${CINEMA_SERVICE_URL:http://localhost:8085}
   outbox:
     relay-interval-ms: 500
     batch-size: 100

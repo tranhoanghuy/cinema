@@ -54,7 +54,7 @@ Các lớp phòng thủ, từ trên xuống:
 
 Ý cần nói: kiểm tra trong code (`isUsable()`) chỉ để trả thông báo lỗi dễ hiểu. **Database mới là nơi thực thi tính atomic.** Đọc-rồi-ghi (`find → check → save`) luôn bị race condition.
 
-**Không bao giờ tin giá từ client (A7):** client chỉ gửi *ý định* (ghế nào, combo nào, số lượng); server tự tính tiền từ nguồn đáng tin. Trong project, showtime-service trả giá ghế ngay trong response `HoldSeats`, nên không tốn thêm round-trip. Giá client gửi lên chỉ còn để hiển thị. Thiếu giá cho một ghế thì fail-closed (nhả ghế, báo lỗi) thay vì dùng giá client.
+**Không bao giờ tin giá từ client (A7):** client chỉ gửi *ý định* (ghế nào, combo nào, số lượng); server tự tính tiền từ nguồn đáng tin. Trong project, showtime-service trả giá ghế ngay trong response `HoldSeats`, nên không tốn thêm round-trip. Giá client gửi lên chỉ còn để hiển thị. Thiếu giá cho một ghế thì fail-closed (nhả ghế, báo lỗi) thay vì dùng giá client. Combo lấy giá qua REST từ cinema-service: chọn REST thay vì gRPC vì đây là đọc catalog đơn giản, endpoint đã có sẵn, không cần thêm proto. Giá combo được tính **trước** khi tạo booking và giữ ghế, nên combo sai bị từ chối mà không phải chạy compensation nào.
 
 Các câu hỏi đào sâu thường gặp:
 - *Vì sao không dùng `SELECT FOR UPDATE`?* Giữ lock DB trong suốt 10 phút chờ thanh toán là không thể. Redis TTL đóng vai một "lease".

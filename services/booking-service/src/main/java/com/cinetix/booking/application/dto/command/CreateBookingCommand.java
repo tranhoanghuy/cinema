@@ -13,5 +13,8 @@ public record CreateBookingCommand(
     List<SeatSelection> selections,
     String paymentMethod,
     String voucherCode,
-    long comboTotal
-) {}
+    List<ComboOrder> combos
+) {
+    /** Client intent only: which combo and how many. The price comes from the catalog. */
+    public record ComboOrder(UUID comboId, int quantity) {}
+}
