@@ -6,7 +6,7 @@
 ## Phase A: Luồng chính chạy đúng, có test (ưu tiên cao nhất, ~1 tuần)
 
 - [x] **A1.** Sửa B-01: relay gửi raw JSON bytes. Đã có unit test hồi quy ở 3 service. *(Chưa kiểm tra trên RabbitMQ UI vì Docker chưa chạy.)*
-- [ ] **A2.** Bind DLQ vào DLX (B-02). Thêm một listener hoặc log cho DLQ.
+- [x] **A2.** Bind DLQ vào DLX (B-02), có test. *(Chưa làm: alert hoặc metric khi DLQ có message. Tạm thời xem trên RabbitMQ UI. Có thể gộp vào E3.)*
 - [ ] **A3.** Đưa logic relay vào `libs/cinetix-outbox` (auto-config) thay vì copy-paste ở 3 service. Thêm `SELECT ... FOR UPDATE SKIP LOCKED`, publisher confirms, backoff (B-39).
 - [ ] **A4.** Consumer idempotency: dùng bảng `processed_events(message_id PK)` đã có. Insert trong cùng transaction với xử lý nghiệp vụ; nếu trùng thì ack và bỏ qua. Áp dụng cho booking, ticket, notification (B-16).
 - [ ] **A5.** Sửa các adapter compensation: refund (B-03), void/redeem voucher (B-04). Saga gọi `redeemVoucher` sau khi CONFIRMED.

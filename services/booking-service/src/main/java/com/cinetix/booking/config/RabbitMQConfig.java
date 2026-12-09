@@ -48,6 +48,14 @@ public class RabbitMQConfig {
             .with(PAYMENT_BINDING);
     }
 
+    /** Routes messages dead-lettered by {@link #paymentEventsQueue()} into the DLQ. */
+    @Bean
+    public Binding paymentEventsDlqBinding() {
+        return BindingBuilder.bind(paymentEventsDlq())
+            .to(deadLetterExchange())
+            .with(PAYMENT_DLQ);
+    }
+
     @Bean
     public Jackson2JsonMessageConverter messageConverter() {
         return new Jackson2JsonMessageConverter();
