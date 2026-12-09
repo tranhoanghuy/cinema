@@ -23,6 +23,7 @@
   - Câu trả lời tốt: lưu saga state sau **mỗi** bước, mỗi bước một transaction riêng; có recovery job quét saga bị kẹt để retry hoặc compensate; các bước gRPC đều idempotent (đã có idempotency key `bookingId-pay`).
 - **Thứ tự các bước:** bước có thể đảo ngược được làm trước, bước không đảo ngược được (thu tiền) để cuối. Ví dụ trong project: voucher được *giữ chỗ* (redeem) ngay sau khi validate, và có compensation `voidVoucher`. Nếu đợi tới khi CONFIRMED mới redeem thì hai booking song song có thể cùng dùng một voucher, và booking thứ hai chỉ redeem thất bại *sau khi đã thu tiền*.
 - **Kết quả không xác định:** redeem bị timeout thì không biết server đã redeem hay chưa. Vì vậy saga coi như thất bại và vẫn gọi void phòng hờ. Cách này an toàn vì void dựa theo bookingId và idempotent.
+- **Payment đến muộn** (booking đã bị expiry job hủy rồi user mới thanh toán): đây là edge case kinh điển. Project xử lý bằng cách refund ngay khoản muộn, giữ nguyên trạng thái CANCELLED (vì ghế và voucher đã được nhả). Nếu refund lỗi thì để exception lan ra để message vào DLQ, **không bao giờ nuốt lỗi khi đang giữ tiền của khách**.
 - *"Compensation fail (refund lỗi) thì sao?"* Đưa compensation vào outbox để retry với backoff, sau N lần thì chuyển `MANUAL_REVIEW` và alert. Không bao giờ "log rồi bỏ qua" (code hiện tại đang làm vậy, nên tự nêu ra).
 
 ### 2.2 Transactional Outbox

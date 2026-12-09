@@ -157,6 +157,22 @@ public class BookingSagaOrchestrator {
         Booking booking = bookingRepository.findById(BookingId.of(bookingId))
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
 
+        BookingStatus status = booking.getStatus();
+        if (status == BookingStatus.CONFIRMED || status == BookingStatus.CONFIRMING) {
+            log.info("Booking {} already {}, ignoring duplicate payment confirmation", bookingId, status);
+            return;
+        }
+        if (status == BookingStatus.CANCELLED || status == BookingStatus.FAILED) {
+            // Late payment: the booking was already compensated (seats/voucher released), but the
+            // customer has now been charged. Refund it; let a failure propagate so the message is
+            // dead-lettered and retried instead of the money being silently kept.
+            log.warn("Payment completed for booking {} in status {}: refunding late payment", bookingId, status);
+            paymentPort.refundPayment(booking.getPaymentId(), booking.getId(),
+                    booking.getFinalAmount(), "Late payment for " + status + " booking");
+            updateSaga(booking.getId(), SagaStep.COMPENSATED, "Late payment refunded");
+            return;
+        }
+
         booking.startConfirming(clock.instant());
         bookingRepository.save(booking);
 

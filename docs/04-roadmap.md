@@ -18,7 +18,11 @@
     - Job dọn `processed_events` cũ.
     - Email là side effect bên ngoài nên vẫn có thể gửi lại nếu crash ngay trước khi commit.
 - [x] **A5.** Sửa refund (B-03) và void/redeem (B-04). **Quyết định thiết kế:** giữ chỗ voucher (redeem) ngay sau validate, trước khi thanh toán; mọi nhánh lỗi đều void, kể cả khi confirm ghế thất bại. Nếu redeem bị từ chối hoặc không rõ kết quả (timeout) thì void phòng hờ, release ghế rồi đánh FAILED. Test: `BookingSagaOrchestratorTest` và các test adapter. B-23 (redeem atomic) đã xong ngay sau đó bằng guarded UPDATE.
-- [ ] **A6.** Xử lý payment đến muộn (B-05): booking đã terminal thì refund; đã CONFIRMED thì ack và bỏ qua.
+- [x] **A6.** Xử lý payment đến muộn (B-05):
+  - Booking CANCELLED/FAILED: refund. Nếu refund lỗi thì ném exception, message vào DLQ, không nuốt lỗi.
+  - Booking CONFIRMED: bỏ qua.
+  - Test nằm trong `BookingSagaOrchestratorTest`.
+  - *Còn lại:* retry DLQ có backoff (gộp vào D3).
 - [ ] **A7.** Server tự tính giá (B-06).
 - [ ] **A8.** **Test (quan trọng nhất cho CV):**
   - Unit test: `Booking` state machine, `Money`, các transition không hợp lệ.

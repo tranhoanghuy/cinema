@@ -125,6 +125,42 @@ class BookingSagaOrchestratorTest {
     }
 
     @Test
+    void onPaymentConfirmed_afterBookingCancelled_refundsLatePayment_andStaysCancelled() {
+        BookingId bookingId = saga.start(commandWithVoucher());
+        saga.onPaymentTimeout(bookingId.value()); // expiry job cancels first
+
+        saga.onPaymentConfirmed(bookingId.value()); // ...then the payment completes
+
+        verify(paymentPort).refundPayment(eq(PaymentId.of(PAYMENT_ID)), eq(bookingId),
+            argThat(m -> m.toLong() == SEAT_PRICE - DISCOUNT), anyString());
+        verify(showtimePort, never()).confirmSeats(any(), any(), any());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.CANCELLED);
+    }
+
+    @Test
+    void onPaymentConfirmed_lateRefundFails_propagates_soMessageIsDeadLettered() {
+        BookingId bookingId = saga.start(commandWithVoucher());
+        saga.onPaymentTimeout(bookingId.value());
+        doThrow(new IllegalStateException("REFUND_FAILED"))
+            .when(paymentPort).refundPayment(any(), any(), any(), anyString());
+
+        assertThatThrownBy(() -> saga.onPaymentConfirmed(bookingId.value()))
+            .hasMessageContaining("REFUND_FAILED");
+    }
+
+    @Test
+    void onPaymentConfirmed_whenAlreadyConfirmed_isNoOp() {
+        BookingId bookingId = saga.start(commandWithVoucher());
+        saga.onPaymentConfirmed(bookingId.value());
+
+        saga.onPaymentConfirmed(bookingId.value()); // second completed event (different messageId)
+
+        verify(showtimePort).confirmSeats(any(), any(), any()); // only once
+        verify(paymentPort, never()).refundPayment(any(), any(), any(), anyString());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+    }
+
+    @Test
     void onPaymentConfirmed_seatConfirmFails_refundsChargedAmount_andVoidsVoucher() {
         BookingId bookingId = saga.start(commandWithVoucher());
         doThrow(new IllegalStateException("showtime down"))
