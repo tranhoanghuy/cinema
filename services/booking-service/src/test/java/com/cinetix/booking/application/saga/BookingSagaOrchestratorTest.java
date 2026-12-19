@@ -1,6 +1,8 @@
 package com.cinetix.booking.application.saga;
 
 import com.cinetix.booking.application.dto.command.CreateBookingCommand;
+import com.cinetix.booking.domain.event.BookingConfirmedEvent;
+import com.cinetix.booking.domain.event.BookingFailedEvent;
 import com.cinetix.booking.domain.model.Booking;
 import com.cinetix.booking.domain.model.BookingStatus;
 import com.cinetix.booking.domain.model.valueobject.BookingId;
@@ -64,6 +66,7 @@ class BookingSagaOrchestratorTest {
     private PaymentPort paymentPort;
     private PromotionPort promotionPort;
     private ComboCatalogPort comboCatalogPort;
+    private EventPublisherPort eventPublisher;
     private BookingSagaOrchestrator saga;
     private final AtomicReference<Booking> saved = new AtomicReference<>();
 
@@ -74,6 +77,7 @@ class BookingSagaOrchestratorTest {
         paymentPort = mock(PaymentPort.class);
         promotionPort = mock(PromotionPort.class);
         comboCatalogPort = mock(ComboCatalogPort.class);
+        eventPublisher = mock(EventPublisherPort.class);
         when(comboCatalogPort.activeComboPrices()).thenReturn(Map.of(COMBO_ID, Money.ofVnd(COMBO_PRICE)));
         var sagaStateRepository = mock(SagaStateJpaRepository.class);
         when(sagaStateRepository.findById(any())).thenReturn(Optional.empty());
@@ -84,7 +88,7 @@ class BookingSagaOrchestratorTest {
         when(bookingRepository.findById(any())).thenAnswer(inv -> Optional.ofNullable(saved.get()));
 
         saga = new BookingSagaOrchestrator(bookingRepository, sagaStateRepository, showtimePort,
-            paymentPort, promotionPort, comboCatalogPort, mock(EventPublisherPort.class),
+            paymentPort, promotionPort, comboCatalogPort, eventPublisher,
             Clock.fixed(Instant.parse("2026-12-09T10:00:00Z"), ZoneOffset.UTC));
 
         // showtime-service is the price authority: it returns SEAT_PRICE for every requested seat.
@@ -208,6 +212,121 @@ class BookingSagaOrchestratorTest {
         verify(promotionPort).voidVoucher(eq(VoucherCode.of("SUMMER50")), any());
         verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
         assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
+    }
+
+    // ── start(): failure branches ─────────────────────────────────────────────
+
+    @Test
+    void start_seatsUnavailable_failsBooking_withoutReleasingOrCharging() {
+        doReturn(HoldResult.failure("SEAT_TAKEN", List.of("A1")))
+            .when(showtimePort).holdSeats(any(), any(), any(), anyInt());
+
+        assertThatThrownBy(() -> saga.start(commandWithVoucher()))
+            .isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("SEATS_UNAVAILABLE"));
+
+        // Nothing was held, so there is nothing to release.
+        verify(showtimePort, never()).releaseSeats(any(), any(), any(), anyString());
+        verify(promotionPort, never()).validateVoucher(any(), any(), any(), any());
+        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
+        verify(eventPublisher).publishAll(argThat(events ->
+            events.stream().anyMatch(BookingFailedEvent.class::isInstance)));
+    }
+
+    @Test
+    void start_invalidVoucher_releasesSeats_andFails_withoutRedeeming() {
+        when(promotionPort.validateVoucher(any(), any(), any(), any()))
+            .thenReturn(VoucherResult.invalid("VOUCHER_EXPIRED", "expired"));
+
+        assertThatThrownBy(() -> saga.start(commandWithVoucher()))
+            .isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("VOUCHER_EXPIRED"));
+
+        verify(showtimePort).releaseSeats(any(), any(), any(), anyString());
+        verify(promotionPort, never()).redeemVoucher(any(), any(), any(), any(), any());
+        verify(promotionPort, never()).voidVoucher(any(), any());
+        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
+    }
+
+    @Test
+    void start_paymentInitiationFails_voidsVoucher_releasesSeats_andFails() {
+        when(paymentPort.initiatePayment(any(), any(), any(), any()))
+            .thenReturn(PaymentResult.failure("PSP_UNAVAILABLE", "psp down"));
+
+        assertThatThrownBy(() -> saga.start(commandWithVoucher()))
+            .isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("PSP_UNAVAILABLE"));
+
+        verify(promotionPort).voidVoucher(eq(VoucherCode.of("SUMMER50")), any());
+        verify(showtimePort).releaseSeats(any(), any(), any(), anyString());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
+        assertThat(saved.get().getPaymentId()).isNull();
+    }
+
+    @Test
+    void start_compensationErrorsAreSwallowed_soBookingStillFails() {
+        when(paymentPort.initiatePayment(any(), any(), any(), any()))
+            .thenReturn(PaymentResult.failure("PSP_UNAVAILABLE", "psp down"));
+        doThrow(new IllegalStateException("promotion down")).when(promotionPort).voidVoucher(any(), any());
+        doThrow(new IllegalStateException("showtime down"))
+            .when(showtimePort).releaseSeats(any(), any(), any(), anyString());
+
+        assertThatThrownBy(() -> saga.start(commandWithVoucher()))
+            .isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("PSP_UNAVAILABLE"));
+
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
+    }
+
+    // ── async payment outcome ─────────────────────────────────────────────────
+
+    @Test
+    void onPaymentConfirmed_confirmsSeats_andCompletesBooking() {
+        BookingId bookingId = saga.start(commandWithVoucher());
+
+        saga.onPaymentConfirmed(bookingId.value());
+
+        verify(showtimePort).confirmSeats(any(), any(), eq(bookingId));
+        verify(paymentPort, never()).refundPayment(any(), any(), any(), anyString());
+        verify(promotionPort, never()).voidVoucher(any(), any());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+        verify(eventPublisher).publishAll(argThat(events ->
+            events.stream().anyMatch(BookingConfirmedEvent.class::isInstance)));
+    }
+
+    @Test
+    void onPaymentFailed_releasesSeats_voidsVoucher_andCancels() {
+        BookingId bookingId = saga.start(commandWithVoucher());
+
+        saga.onPaymentFailed(bookingId.value(), "card declined");
+
+        verify(showtimePort).releaseSeats(any(), any(), eq(bookingId), eq("card declined"));
+        verify(promotionPort).voidVoucher(eq(VoucherCode.of("SUMMER50")), eq(bookingId));
+        verify(paymentPort, never()).refundPayment(any(), any(), any(), anyString());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.CANCELLED);
+    }
+
+    @Test
+    void onPaymentFailed_withoutVoucher_doesNotVoid() {
+        BookingId bookingId = saga.start(command(SEAT_PRICE, null));
+
+        saga.onPaymentFailed(bookingId.value(), "card declined");
+
+        verify(promotionPort, never()).voidVoucher(any(), any());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.CANCELLED);
+    }
+
+    @Test
+    void onPaymentFailed_afterConfirmed_isIgnored() {
+        BookingId bookingId = saga.start(commandWithVoucher());
+        saga.onPaymentConfirmed(bookingId.value());
+
+        saga.onPaymentFailed(bookingId.value(), "stale failure event");
+
+        verify(showtimePort, never()).releaseSeats(any(), any(), any(), anyString());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.CONFIRMED);
     }
 
     @Test
