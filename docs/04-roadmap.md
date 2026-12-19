@@ -28,8 +28,8 @@
   - [x] Giá combo: `ComboCatalogPort` gọi REST `/api/v1/cinemas/combos` của cinema-service, request chỉ còn dùng `comboId` + `quantity`. Test: `BookingSagaOrchestratorTest`, `CinemaComboRestAdapterTest`, `BookingRestMapperTest`.
   - *Còn lại:* chưa có cache/circuit breaker cho catalog combo (mỗi booking có combo gọi 1 request); chưa verify runtime qua docker-compose.
 - [ ] **A8.** **Test (quan trọng nhất cho CV):**
-  - Unit test: `Booking` state machine, `Money`, các transition không hợp lệ.
-  - Unit test: `BookingSagaOrchestrator` với port mock, cover từng nhánh compensation.
+  - [x] Unit test: `Booking` state machine, `Money`, các transition không hợp lệ (`BookingTest`, `MoneyTest`). Test bắt được 2 lỗi, đã sửa: `fail()` bỏ qua state machine (booking CONFIRMED/CANCELLED vẫn bị chuyển sang FAILED), và `applyVoucher` đổi trạng thái trước khi từ chối discount vượt tổng tiền. Thêm transition `COMPENSATING → FAILED`.
+  - [x] Unit test: `BookingSagaOrchestrator` với port mock, cover từng nhánh compensation (giữ ghế thất bại, voucher không hợp lệ, tạo payment thất bại, lỗi khi compensate, payment failed/confirmed, event cũ đến sau). `BookingExpiryJobTest`.
   - Integration test với **Testcontainers** (Postgres + Redis + RabbitMQ): create booking → payment completed event → CONFIRMED → ticket được tạo.
   - Concurrency test: 50 thread cùng hold một ghế, assert đúng 1 thread thành công.
   - Thêm profile `integration-test` (Failsafe) cho CI.
