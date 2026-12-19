@@ -284,6 +284,49 @@ class SeatReservationServiceTest {
         }
     }
 
+    @Nested
+    class HoldExpired {
+
+        @Test
+        void freeSeat_isBroadcastAsAvailable() {
+            when(seatHolds.getHolder(showtimeId, s1)).thenReturn(null);
+            when(seatRepo.findByShowtimeIdAndSeatId(showtimeId, s1))
+                .thenReturn(Optional.of(seat(s1, SeatOccupancyStatus.AVAILABLE)));
+
+            service.onHoldExpired(showtimeId, s1);
+
+            verify(broadcaster).broadcastSeatUpdate(showtimeId, List.of(s1.toString()), "AVAILABLE");
+        }
+
+        @Test
+        void seatHeldAgainBeforeTheEventArrived_isNotBroadcast() {
+            when(seatHolds.getHolder(showtimeId, s1)).thenReturn(UUID.randomUUID().toString());
+
+            service.onHoldExpired(showtimeId, s1);
+
+            verifyNoInteractions(broadcaster);
+        }
+
+        @Test
+        void seatAlreadyBooked_isNotBroadcastAsAvailable() {
+            when(seatRepo.findByShowtimeIdAndSeatId(showtimeId, s1))
+                .thenReturn(Optional.of(seat(s1, SeatOccupancyStatus.BOOKED)));
+
+            service.onHoldExpired(showtimeId, s1);
+
+            verifyNoInteractions(broadcaster);
+        }
+
+        @Test
+        void unknownSeat_isIgnored() {
+            when(seatRepo.findByShowtimeIdAndSeatId(showtimeId, s1)).thenReturn(Optional.empty());
+
+            service.onHoldExpired(showtimeId, s1);
+
+            verifyNoInteractions(broadcaster);
+        }
+    }
+
     private SeatStatusEntry seat(UUID seatId, SeatOccupancyStatus status) {
         return SeatStatusEntry.builder()
             .showtimeId(showtimeId).seatId(seatId).seatCode("A" + seatId.toString().charAt(0))

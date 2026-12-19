@@ -101,6 +101,20 @@ public class SeatReservationService {
         return released;
     }
 
+    /**
+     * A hold expired in Redis. Expiry events can arrive late and a seat may have been re-held or sold
+     * meanwhile, so only broadcast AVAILABLE if it is free in both Redis and the database.
+     */
+    public void onHoldExpired(UUID showtimeId, UUID seatId) {
+        if (seatHolds.getHolder(showtimeId, seatId) != null) return;
+        boolean available = seatStatusRepo.findByShowtimeIdAndSeatId(showtimeId, seatId)
+            .map(SeatStatusEntry::isAvailableInDb)
+            .orElse(false);
+        if (!available) return;
+        broadcaster.broadcastSeatUpdate(showtimeId, List.of(seatId.toString()), "AVAILABLE");
+        log.debug("Hold expired, seat available again: showtimeId={} seatId={}", showtimeId, seatId);
+    }
+
     // The showtime's available-seat counter is a hot row under @Version: concurrent confirms for the
     // same showtime collide on it, so retry the whole transaction instead of failing a paid booking.
     private boolean bookWithRetry(UUID showtimeId, List<UUID> seatIds, UUID bookingId, Instant at) {

@@ -39,7 +39,8 @@ services:
       --requirepass redis_secret
       --appendonly yes
       --maxmemory 512mb
-      --maxmemory-policy allkeys-lru
+      --maxmemory-policy noeviction
+      --notify-keyspace-events Ex
     volumes:
       - redis_data:/data
     ports:
