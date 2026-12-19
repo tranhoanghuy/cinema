@@ -47,7 +47,7 @@ Cả hai cần retry có backoff (D3). **Payment hoàn tất sau khi booking đ�
 | B-24 | Notification nuốt lỗi gửi mail nhưng vẫn ack; `parseUUID` trả về UUID ngẫu nhiên khi lỗi; không bind `payment.events.#` | `NotificationService.java:75-79`; `EventConsumer.java:48,69`; `RabbitMQConfig.java:16` |
 | B-25 | `GlobalExceptionHandler` không được scan, nên `ResourceNotFoundException` thành lỗi 500 | `libs/cinetix-common/.../web/GlobalExceptionHandler.java` (cần thêm `AutoConfiguration.imports`) |
 | B-26 | Cinema và chat trả entity có collection LAZY khi `open-in-view=false`, dẫn tới `LazyInitializationException` hoặc đệ quy vô hạn | `Cinema.java:49-51`, `Screen.java:23-50`, `Conversation.java:49-52` |
-| B-27 | `GET /showtimes/{id}/seats` không tính các ghế đang hold trong Redis | `ShowtimeApplicationService.java:66-67` |
+| B-27 | ✅ **ĐÃ SỬA 2026-12-19.** Snapshot gộp hold từ Redis (một `MGET`); BOOKED thắng key sót; Redis lỗi thì dùng trạng thái DB. Test: `ShowtimeApplicationServiceTest`. `GET /showtimes/{id}/seats` không tính các ghế đang hold trong Redis | `ShowtimeApplicationService.java:66-67` |
 | B-28 | ✅ **ĐÃ SỬA 2026-12-19.** `release_seats.lua` / `force_release.lua` compare-and-delete; chỉ broadcast AVAILABLE cho ghế thực sự được nhả. `ForceRelease` và `releaseSeats` xóa key mà không so sánh bookingId (GET-then-DEL bị race) | `RedisSeatHoldAdapter.java:76-98` |
 | B-29 | Identity: hai request tạo profile lần đầu cùng lúc gây duplicate key; thiếu claim email thì vi phạm NOT NULL | `UserProfileController.java:26-34` |
 | B-30 | Cache serializer dùng `activateDefaultTyping(allowIfSubType(Object.class))`, có rủi ro gadget deserialization | `movie-service/.../CacheConfig.java:31-32` |

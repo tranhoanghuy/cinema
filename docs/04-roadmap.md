@@ -39,8 +39,8 @@
 - [x] **B1.** `hold_seats.lua` / `release_seats.lua` / `force_release.lua` (all-or-nothing, compare-and-delete); key có hash tag `{showtimeId}` cho Redis Cluster (B-08, B-28). Logic script đã chạy thử bằng luaj với Redis giả lập; `RedisSeatHoldAdapterTest` (Testcontainers, gồm test 50 thread của A8) **skip khi Docker tắt, cần chạy lại khi có Docker**.
 - [x] **B2.** `markBooked` chỉ UPDATE ghế AVAILABLE, so số dòng, lệch thì rollback; idempotent khi gọi lại; retry optimistic lock trên counter `availableSeats` của showtime (B-07). `SeatStatusJpaRepositoryTest` **skip khi Docker tắt**.
 - [x] **B3.** `SeatReservationService` giữ transaction; gRPC chỉ trả response sau commit; xóa Redis và broadcast sau commit (B-09). Test: `SeatReservationServiceTest`, `ShowtimeGrpcServiceImplTest`. *Chưa chạy thử service thật qua docker-compose.*
-- [ ] **B4.** `GET /seats` gộp thêm trạng thái HELD từ Redis (pipeline MGET) (B-27).
-- [ ] **B5.** Broadcast khi hold hết hạn: dùng Redis keyspace notification, hoặc để expiry job publish `SeatsReleasedEvent`.
+- [x] **B4.** `GET /seats` gộp thêm trạng thái HELD từ Redis (một `MGET`), không lộ bookingId; Redis lỗi thì dùng trạng thái DB (B-27).
+- [x] **B5.** Broadcast khi hold hết hạn qua Redis keyspace notification (`SeatHoldExpiryListener`). Chỉ broadcast nếu ghế chưa bị giữ lại và vẫn AVAILABLE trong DB. Mỗi pod tự nhận sự kiện nên vẫn đúng khi có nhiều replica dù B-40 chưa sửa. Redis: `notify-keyspace-events Ex`, `noeviction`. Test nhận sự kiện thật **skip khi Docker tắt**. Hạn chế: notification là fire-and-forget (B6 bù); Redis Cluster chưa xử lý.
 - [ ] **B6.** Ở FE: refetch snapshot ghế khi reconnect, so `timestamp` để bỏ message cũ, gỡ khỏi `selected` các ghế bị người khác giữ (F-04, F-06).
 - [ ] **B7.** (Nâng cao) STOMP broker relay qua RabbitMQ để scale nhiều replica (B-40).
 
