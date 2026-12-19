@@ -2,30 +2,38 @@ package com.cinetix.showtime.infrastructure.redis;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
- * Manages seat holds using Redis SET NX with TTL.
- * Key: cinetix:seat:{showtimeId}:{seatId} → bookingId
- * Reverse index: cinetix:booking:{bookingId}:seats → Set<"showtimeId:seatId">
+ * Seat holds in Redis. Every check-and-write runs as one Lua script, so holds are all-or-nothing
+ * and releases only ever delete holds owned by the caller.
+ * <p>
+ * Seat key: {@code cinetix:seat:{showtimeId}:seatId} → bookingId.
+ * Booking index: {@code cinetix:booking:bookingId:seats:{showtimeId}} → set of seat ids.
+ * The {@code {showtimeId}} hash tag keeps a showtime's keys in one cluster slot, which Lua requires.
  */
 @Component
 @RequiredArgsConstructor
 @Slf4j
 public class RedisSeatHoldAdapter {
 
-    private final StringRedisTemplate redis;
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> HOLD = script("redis/hold_seats.lua");
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> RELEASE = script("redis/release_seats.lua");
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> FORCE_RELEASE = script("redis/force_release.lua");
 
-    private static final String SEAT_KEY_PREFIX    = "cinetix:seat:";
-    private static final String BOOKING_KEY_PREFIX = "cinetix:booking:";
+    private final StringRedisTemplate redis;
 
     public record HoldResult(boolean success, List<String> unavailableSeats, Instant expiresAt) {
         public static HoldResult success(Instant at)         { return new HoldResult(true, List.of(), at); }
@@ -33,90 +41,81 @@ public class RedisSeatHoldAdapter {
     }
 
     public HoldResult holdSeats(UUID showtimeId, List<UUID> seatIds, UUID bookingId, int ttlSeconds) {
-        List<String> unavailable = new ArrayList<>();
+        List<String> keys = new ArrayList<>(seatKeys(showtimeId, seatIds));
+        keys.add(bookingSeatsKey(bookingId, showtimeId));
+        String[] args = Stream.concat(
+                Stream.of(bookingId.toString(), String.valueOf(ttlSeconds * 1000L)),
+                seatIds.stream().map(UUID::toString))
+            .toArray(String[]::new);
 
-        // Phase 1: check current hold status
-        for (UUID seatId : seatIds) {
-            String key = seatKey(showtimeId, seatId);
-            String holder = redis.opsForValue().get(key);
-            if (holder != null && !holder.equals(bookingId.toString())) {
-                unavailable.add(seatId.toString());
-            }
+        List<String> conflicts = run(HOLD, keys, args);
+        if (!conflicts.isEmpty()) {
+            log.info("Hold rejected: showtimeId={} bookingId={} conflicts={}", showtimeId, bookingId, conflicts);
+            return HoldResult.failure(conflicts);
         }
-        if (!unavailable.isEmpty()) {
-            return HoldResult.failure(unavailable);
-        }
-
-        // Phase 2: attempt SET NX on each seat
-        List<UUID> held = new ArrayList<>();
-        Duration ttl = Duration.ofSeconds(ttlSeconds);
-        for (UUID seatId : seatIds) {
-            String key = seatKey(showtimeId, seatId);
-            Boolean set = redis.opsForValue().setIfAbsent(key, bookingId.toString(), ttl);
-            if (Boolean.FALSE.equals(set)) {
-                // Race condition - another booking grabbed this seat; release all we held
-                held.forEach(h -> redis.delete(seatKey(showtimeId, h)));
-                unavailable.add(seatId.toString());
-                log.warn("Seat race condition: showtimeId={} seatId={} bookingId={}", showtimeId, seatId, bookingId);
-                return HoldResult.failure(unavailable);
-            }
-            held.add(seatId);
-        }
-
-        // Phase 3: store reverse index for ForceRelease
-        String bookingSeatsKey = bookingSeatsKey(bookingId, showtimeId);
-        seatIds.forEach(s -> redis.opsForSet().add(bookingSeatsKey, s.toString()));
-        redis.expire(bookingSeatsKey, ttl.plusSeconds(60));
-
-        Instant expiresAt = Instant.now().plusSeconds(ttlSeconds);
         log.info("Held {} seats for bookingId={} showtimeId={} ttl={}s", seatIds.size(), bookingId, showtimeId, ttlSeconds);
-        return HoldResult.success(expiresAt);
+        return HoldResult.success(Instant.now().plusSeconds(ttlSeconds));
     }
 
-    public int releaseSeats(UUID showtimeId, List<UUID> seatIds, UUID bookingId) {
-        int count = 0;
-        for (UUID seatId : seatIds) {
-            String key = seatKey(showtimeId, seatId);
-            String holder = redis.opsForValue().get(key);
-            if (bookingId.toString().equals(holder)) {
-                redis.delete(key);
-                count++;
-            }
-        }
-        redis.delete(bookingSeatsKey(bookingId, showtimeId));
-        log.info("Released {} seats for bookingId={} showtimeId={}", count, bookingId, showtimeId);
-        return count;
+    /** Returns the seats that were actually released (holds owned by another booking are left alone). */
+    public List<UUID> releaseSeats(UUID showtimeId, List<UUID> seatIds, UUID bookingId) {
+        List<String> keys = new ArrayList<>(seatKeys(showtimeId, seatIds));
+        keys.add(bookingSeatsKey(bookingId, showtimeId));
+        String[] args = Stream.concat(Stream.of(bookingId.toString()), seatIds.stream().map(UUID::toString))
+            .toArray(String[]::new);
+
+        List<UUID> released = toUuids(run(RELEASE, keys, args));
+        log.info("Released {}/{} seats for bookingId={} showtimeId={}", released.size(), seatIds.size(), bookingId, showtimeId);
+        return released;
     }
 
     public List<UUID> forceReleaseByBooking(UUID bookingId, UUID showtimeId) {
-        String bookingKey = bookingSeatsKey(bookingId, showtimeId);
-        Set<String> members = redis.opsForSet().members(bookingKey);
-        List<UUID> released = new ArrayList<>();
-        if (members != null) {
-            for (String seatIdStr : members) {
-                UUID seatId = UUID.fromString(seatIdStr);
-                redis.delete(seatKey(showtimeId, seatId));
-                released.add(seatId);
-            }
-            redis.delete(bookingKey);
-        }
+        List<UUID> released = toUuids(run(FORCE_RELEASE, List.of(bookingSeatsKey(bookingId, showtimeId)),
+            bookingId.toString(), seatKeyPrefix(showtimeId)));
         log.info("Force released {} seats for bookingId={}", released.size(), bookingId);
         return released;
     }
 
-    public boolean isSeatHeld(UUID showtimeId, UUID seatId) {
-        return redis.hasKey(seatKey(showtimeId, seatId));
+    /** Read-only check; the guarded DB update is the final authority on who gets a seat. */
+    public List<UUID> seatsHeldByOthers(UUID showtimeId, List<UUID> seatIds, UUID bookingId) {
+        List<String> holders = redis.opsForValue().multiGet(seatKeys(showtimeId, seatIds));
+        List<UUID> heldByOthers = new ArrayList<>();
+        for (int i = 0; i < seatIds.size(); i++) {
+            String holder = holders == null ? null : holders.get(i);
+            if (holder != null && !holder.equals(bookingId.toString())) heldByOthers.add(seatIds.get(i));
+        }
+        return heldByOthers;
     }
 
     public String getHolder(UUID showtimeId, UUID seatId) {
-        return redis.opsForValue().get(seatKey(showtimeId, seatId));
+        return redis.opsForValue().get(seatKeyPrefix(showtimeId) + seatId);
     }
 
-    private String seatKey(UUID showtimeId, UUID seatId) {
-        return SEAT_KEY_PREFIX + showtimeId + ":" + seatId;
+    @SuppressWarnings("unchecked")
+    private List<String> run(@SuppressWarnings("rawtypes") RedisScript<List> script, List<String> keys, String... args) {
+        List<String> result = redis.execute(script, keys, (Object[]) args);
+        return result == null ? List.of() : result;
     }
 
-    private String bookingSeatsKey(UUID bookingId, UUID showtimeId) {
-        return BOOKING_KEY_PREFIX + bookingId + ":seats:" + showtimeId;
+    private static List<String> seatKeys(UUID showtimeId, List<UUID> seatIds) {
+        String prefix = seatKeyPrefix(showtimeId);
+        return seatIds.stream().map(id -> prefix + id).toList();
+    }
+
+    private static String seatKeyPrefix(UUID showtimeId) {
+        return "cinetix:seat:{" + showtimeId + "}:";
+    }
+
+    private static String bookingSeatsKey(UUID bookingId, UUID showtimeId) {
+        return "cinetix:booking:" + bookingId + ":seats:{" + showtimeId + "}";
+    }
+
+    private static List<UUID> toUuids(List<String> ids) {
+        return ids.stream().map(UUID::fromString).toList();
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static RedisScript<List> script(String path) {
+        return RedisScript.of(new ClassPathResource(path), List.class);
     }
 }
