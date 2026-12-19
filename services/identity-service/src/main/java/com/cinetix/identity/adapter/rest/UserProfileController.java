@@ -3,7 +3,6 @@ package com.cinetix.identity.adapter.rest;
 import com.cinetix.common.web.ApiResponse;
 import com.cinetix.identity.domain.model.UserProfile;
 import com.cinetix.identity.infrastructure.persistence.UserProfileJpaRepository;
-import com.cinetix.security.CurrentUserResolver;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
