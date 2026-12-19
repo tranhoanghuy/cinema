@@ -74,9 +74,9 @@ Cả hai cần retry có backoff (D3). **Payment hoàn tất sau khi booking đ�
 | F-01 | Voucher fail-open: mọi lỗi (kể cả 404 do endpoint không tồn tại) đều coi như voucher hợp lệ (L-3) | `pages/BookingCheckout.vue:331-333` |
 | F-02 | Gọi endpoint không tồn tại `POST /promotions/validate` | `api/promotions.ts` |
 | F-03 | Validate voucher với `grandTotal` (đã cộng combo và trừ discount) | `BookingCheckout.vue:318` |
-| F-04 | Ghế đang chọn bị người khác HOLD qua WS nhưng không bị gỡ khỏi `selected` | `composables/useSeatMap.ts:37-41` |
-| F-05 | Bấm "Thử lại" thì STOMP client cũ không bị deactivate (leak); `expiredHandled` không reset (L-2) | `pages/SeatSelection.vue:148-171` |
-| F-06 | Không refetch snapshot ghế sau khi reconnect WS, nên mất các update trong lúc đứt kết nối | `useSeatMap.ts` |
+| F-04 | ✅ **ĐÃ SỬA 2026-12-19.** Ghế đang chọn mà chuyển sang HELD/BOOKED (WS hoặc resync) thì bị gỡ khỏi selection kèm toast. Ghế đang chọn bị người khác HOLD qua WS nhưng không bị gỡ khỏi `selected` | `composables/useSeatMap.ts:37-41` |
+| F-05 | ✅ **ĐÃ SỬA 2026-12-19.** `connectWs` hủy client cũ, callback của client cũ bị bỏ qua; `expiredHandled` reset khi tải lại. Bấm "Thử lại" thì STOMP client cũ không bị deactivate (leak); `expiredHandled` không reset (L-2) | `pages/SeatSelection.vue:148-171` |
+| F-06 | ✅ **ĐÃ SỬA 2026-12-19.** Mỗi lần (re)connect: subscribe trước, tải lại snapshot, buffer message trong lúc tải rồi replay; bỏ message cũ theo `timestamp` từng ghế. Test: `seatSync.test.ts` (vitest). Không refetch snapshot ghế sau khi reconnect WS, nên mất các update trong lúc đứt kết nối | `useSeatMap.ts` |
 | F-07 | Booking store không persist: đăng nhập qua Keycloak hoặc F5 ở checkout là mất ghế đã chọn (H-11) | `stores/booking.ts` |
 | F-08 | `try/finally` không có `catch` ở nhiều trang nên UI trắng khi lỗi (M-7, M-8) | Home, MovieDetail, BookingConfirmation, MyBookings, MyTickets |
 | F-09 | Interval refresh token không bao giờ clear; `getToken` lỗi thì logout redirect, còn interval lỗi thì chỉ xóa state (M-6) | `stores/auth.ts:67-93` |

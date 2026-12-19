@@ -41,7 +41,7 @@
 - [x] **B3.** `SeatReservationService` giữ transaction; gRPC chỉ trả response sau commit; xóa Redis và broadcast sau commit (B-09). Test: `SeatReservationServiceTest`, `ShowtimeGrpcServiceImplTest`. *Chưa chạy thử service thật qua docker-compose.*
 - [x] **B4.** `GET /seats` gộp thêm trạng thái HELD từ Redis (một `MGET`), không lộ bookingId; Redis lỗi thì dùng trạng thái DB (B-27).
 - [x] **B5.** Broadcast khi hold hết hạn qua Redis keyspace notification (`SeatHoldExpiryListener`). Chỉ broadcast nếu ghế chưa bị giữ lại và vẫn AVAILABLE trong DB. Mỗi pod tự nhận sự kiện nên vẫn đúng khi có nhiều replica dù B-40 chưa sửa. Redis: `notify-keyspace-events Ex`, `noeviction`. Test nhận sự kiện thật **skip khi Docker tắt**. Hạn chế: notification là fire-and-forget (B6 bù); Redis Cluster chưa xử lý.
-- [ ] **B6.** Ở FE: refetch snapshot ghế khi reconnect, so `timestamp` để bỏ message cũ, gỡ khỏi `selected` các ghế bị người khác giữ (F-04, F-06).
+- [x] **B6.** FE: `SeatStateSync` (subscribe → refetch snapshot, buffer + replay, bỏ message cũ theo `timestamp` từng ghế); gỡ khỏi `selected` ghế bị người khác giữ (F-04, F-05, F-06). Thêm vitest (`npm test`), nâng `@types/node` lên ^22 cho khớp `engines`. *Chưa chạy thử trên trình duyệt với backend thật.*
 - [ ] **B7.** (Nâng cao) STOMP broker relay qua RabbitMQ để scale nhiều replica (B-40).
 
 ## Phase C: Security (~3 ngày)
