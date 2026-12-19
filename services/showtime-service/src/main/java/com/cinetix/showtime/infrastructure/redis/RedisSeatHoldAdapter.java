@@ -9,8 +9,13 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -32,6 +37,8 @@ public class RedisSeatHoldAdapter {
     private static final RedisScript<List> RELEASE = script("redis/release_seats.lua");
     @SuppressWarnings("rawtypes")
     private static final RedisScript<List> FORCE_RELEASE = script("redis/force_release.lua");
+
+    private static final Pattern SEAT_KEY = Pattern.compile("cinetix:seat:\\{([^}]+)}:(.+)");
 
     private final StringRedisTemplate redis;
 
@@ -87,8 +94,32 @@ public class RedisSeatHoldAdapter {
         return heldByOthers;
     }
 
+    /** Seats among {@code seatIds} that currently have a live hold (by any booking). */
+    public Set<UUID> heldSeats(UUID showtimeId, List<UUID> seatIds) {
+        if (seatIds.isEmpty()) return Set.of();
+        List<String> holders = redis.opsForValue().multiGet(seatKeys(showtimeId, seatIds));
+        Set<UUID> held = new HashSet<>();
+        for (int i = 0; i < seatIds.size(); i++) {
+            if (holders != null && holders.get(i) != null) held.add(seatIds.get(i));
+        }
+        return held;
+    }
+
     public String getHolder(UUID showtimeId, UUID seatId) {
         return redis.opsForValue().get(seatKeyPrefix(showtimeId) + seatId);
+    }
+
+    public record SeatKey(UUID showtimeId, UUID seatId) {}
+
+    /** Reverses {@link #seatKeyPrefix}; any other key (or a malformed one) yields empty. */
+    public static Optional<SeatKey> parseSeatKey(String key) {
+        Matcher m = SEAT_KEY.matcher(key);
+        if (!m.matches()) return Optional.empty();
+        try {
+            return Optional.of(new SeatKey(UUID.fromString(m.group(1)), UUID.fromString(m.group(2))));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     @SuppressWarnings("unchecked")

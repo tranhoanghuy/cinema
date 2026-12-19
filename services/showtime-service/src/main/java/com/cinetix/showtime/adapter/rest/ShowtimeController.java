@@ -4,7 +4,6 @@ import com.cinetix.common.web.ApiResponse;
 import com.cinetix.showtime.application.ShowtimeApplicationService;
 import com.cinetix.showtime.domain.model.SeatCategory;
 import com.cinetix.showtime.domain.model.Showtime;
-import com.cinetix.showtime.domain.model.SeatStatusEntry;
 import com.cinetix.showtime.infrastructure.persistence.ShowtimeJpaRepository;
 import com.cinetix.showtime.domain.model.valueobject.ShowtimeId;
 import lombok.RequiredArgsConstructor;
@@ -38,7 +37,7 @@ public class ShowtimeController {
 
     @GetMapping("/{id}/seats")
     public ResponseEntity<ApiResponse<List<SeatStatusDto>>> getSeatStatus(@PathVariable("id") UUID id) {
-        List<SeatStatusEntry> seats = appService.getSeatStatus(id);
+        List<ShowtimeApplicationService.SeatView> seats = appService.getSeatStatus(id);
         return ResponseEntity.ok(ApiResponse.success(seats.stream().map(this::toSeatDto).toList()));
     }
 
@@ -72,9 +71,8 @@ public class ShowtimeController {
             s.getBasePrice(), s.getVipPrice(), s.getCouplePrice());
     }
 
-    private SeatStatusDto toSeatDto(SeatStatusEntry e) {
-        return new SeatStatusDto(e.getSeatId(), e.getSeatCode(), e.getCategory().name(),
-            e.getStatus().name(), e.getUnitPrice());
+    private SeatStatusDto toSeatDto(ShowtimeApplicationService.SeatView v) {
+        return new SeatStatusDto(v.seatId(), v.seatCode(), v.category().name(), v.status(), v.unitPrice());
     }
 
     public record ShowtimeDto(String id, UUID movieId, UUID cinemaId,

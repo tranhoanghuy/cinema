@@ -8,14 +8,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.listener.PatternTopic;
+import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -151,6 +156,40 @@ class RedisSeatHoldAdapterTest {
         adapter.holdSeats(showtime, List.of(theirs), UUID.randomUUID(), 600);
 
         assertThat(adapter.seatsHeldByOthers(showtime, List.of(mine, theirs, free), me)).containsExactly(theirs);
+    }
+
+    @Test
+    void heldSeats_reportsHoldsByAnyBooking() {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), free = UUID.randomUUID();
+        adapter.holdSeats(showtime, List.of(a), UUID.randomUUID(), 600);
+        adapter.holdSeats(showtime, List.of(b), UUID.randomUUID(), 600);
+
+        assertThat(adapter.heldSeats(showtime, List.of(a, b, free))).containsExactlyInAnyOrder(a, b);
+        assertThat(adapter.heldSeats(showtime, List.of())).isEmpty();
+    }
+
+    @Test
+    @Timeout(15)
+    void expiredHold_publishesAKeyeventThatParsesBackToTheSeat() throws Exception {
+        redis.getConnectionFactory().getConnection().serverCommands().setConfig("notify-keyspace-events", "Ex");
+        BlockingQueue<RedisSeatHoldAdapter.SeatKey> expired = new LinkedBlockingQueue<>();
+        var container = new RedisMessageListenerContainer();
+        container.setConnectionFactory(connectionFactory);
+        container.addMessageListener((message, pattern) ->
+                RedisSeatHoldAdapter.parseSeatKey(new String(message.getBody(), StandardCharsets.UTF_8))
+                    .ifPresent(expired::add),
+            new PatternTopic("__keyevent@*__:expired"));
+        container.afterPropertiesSet();
+        container.start();
+        try {
+            UUID seat = UUID.randomUUID();
+            adapter.holdSeats(showtime, List.of(seat), UUID.randomUUID(), 1);
+
+            assertThat(expired.poll(10, SECONDS)).isEqualTo(new RedisSeatHoldAdapter.SeatKey(showtime, seat));
+        } finally {
+            container.stop();
+            container.destroy();
+        }
     }
 
     private static <T> List<T> runConcurrently(List<Callable<T>> tasks) throws Exception {
