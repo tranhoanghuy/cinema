@@ -11,27 +11,41 @@ import java.util.UUID;
 
 public interface OutboxJpaRepository extends JpaRepository<OutboxEvent, UUID> {
 
+    /**
+     * Claims a batch of due events. Rows stay locked until the caller's transaction ends;
+     * concurrent relays skip them instead of publishing the same events twice.
+     */
     @Query(value = """
-        SELECT o FROM OutboxEvent o
-        WHERE o.status = 'PENDING'
-        ORDER BY o.createdAt ASC
+        SELECT * FROM outbox_events
+        WHERE status = 'PENDING'
+          AND (retry_after IS NULL OR retry_after <= NOW())
+        ORDER BY created_at
         LIMIT :limit
-        """)
+        FOR UPDATE SKIP LOCKED
+        """, nativeQuery = true)
     List<OutboxEvent> findPendingBatch(@Param("limit") int limit);
 
     @Modifying
-    @Query("UPDATE OutboxEvent o SET o.status = 'PROCESSED', o.processedAt = :at WHERE o.id = :id")
+    @Query("""
+        UPDATE OutboxEvent o
+        SET o.status = com.cinetix.outbox.OutboxStatus.PROCESSED, o.processedAt = :at
+        WHERE o.id = :id
+        """)
     void markProcessed(@Param("id") UUID id, @Param("at") Instant at);
 
     @Modifying
     @Query("""
         UPDATE OutboxEvent o
-        SET o.retryCount = o.retryCount + 1, o.errorMessage = :error
+        SET o.retryCount = o.retryCount + 1, o.errorMessage = :error, o.retryAfter = :retryAfter
         WHERE o.id = :id
         """)
-    void incrementRetry(@Param("id") UUID id, @Param("error") String error);
+    void scheduleRetry(@Param("id") UUID id, @Param("error") String error, @Param("retryAfter") Instant retryAfter);
 
     @Modifying
-    @Query("UPDATE OutboxEvent o SET o.status = 'FAILED', o.errorMessage = :error WHERE o.id = :id")
+    @Query("""
+        UPDATE OutboxEvent o
+        SET o.status = com.cinetix.outbox.OutboxStatus.FAILED, o.errorMessage = :error
+        WHERE o.id = :id
+        """)
     void markFailed(@Param("id") UUID id, @Param("error") String error);
 }
