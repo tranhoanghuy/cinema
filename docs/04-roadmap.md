@@ -36,9 +36,9 @@
 
 ## Phase B: Seat concurrency chuẩn (~3–4 ngày)
 
-- [ ] **B1.** Lua script `hold_seats.lua`: kiểm tra tất cả key, cho qua nếu chính bookingId đang giữ, rồi SET toàn bộ với TTL. Làm tương tự cho release và confirm theo kiểu compare-and-delete (B-08, B-28).
-- [ ] **B2.** `confirmSeats`: `UPDATE seat_status SET status='BOOKED', booking_id=? WHERE showtime_id=? AND seat_id IN (?) AND status='AVAILABLE'`, so số dòng bị ảnh hưởng với số ghế; lệch thì throw để rollback (B-07).
-- [ ] **B3.** Tách transaction ra khỏi gRPC impl; chỉ trả response sau khi commit; không nuốt exception (B-09).
+- [x] **B1.** `hold_seats.lua` / `release_seats.lua` / `force_release.lua` (all-or-nothing, compare-and-delete); key có hash tag `{showtimeId}` cho Redis Cluster (B-08, B-28). Logic script đã chạy thử bằng luaj với Redis giả lập; `RedisSeatHoldAdapterTest` (Testcontainers, gồm test 50 thread của A8) **skip khi Docker tắt, cần chạy lại khi có Docker**.
+- [x] **B2.** `markBooked` chỉ UPDATE ghế AVAILABLE, so số dòng, lệch thì rollback; idempotent khi gọi lại; retry optimistic lock trên counter `availableSeats` của showtime (B-07). `SeatStatusJpaRepositoryTest` **skip khi Docker tắt**.
+- [x] **B3.** `SeatReservationService` giữ transaction; gRPC chỉ trả response sau commit; xóa Redis và broadcast sau commit (B-09). Test: `SeatReservationServiceTest`, `ShowtimeGrpcServiceImplTest`. *Chưa chạy thử service thật qua docker-compose.*
 - [ ] **B4.** `GET /seats` gộp thêm trạng thái HELD từ Redis (pipeline MGET) (B-27).
 - [ ] **B5.** Broadcast khi hold hết hạn: dùng Redis keyspace notification, hoặc để expiry job publish `SeatsReleasedEvent`.
 - [ ] **B6.** Ở FE: refetch snapshot ghế khi reconnect, so `timestamp` để bỏ message cũ, gỡ khỏi `selected` các ghế bị người khác giữ (F-04, F-06).
