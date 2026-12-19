@@ -7,7 +7,7 @@
 
 - [x] **A1.** Sửa B-01: relay gửi raw JSON bytes. Đã có unit test hồi quy ở 3 service. *(Chưa kiểm tra trên RabbitMQ UI vì Docker chưa chạy.)*
 - [x] **A2.** Bind DLQ vào DLX (B-02), có test. *(Chưa làm: alert hoặc metric khi DLQ có message. Tạm thời xem trên RabbitMQ UI. Có thể gộp vào E3.)*
-- [ ] **A3.** Đưa logic relay vào `libs/cinetix-outbox` (auto-config) thay vì copy-paste ở 3 service. Thêm `SELECT ... FOR UPDATE SKIP LOCKED`, publisher confirms, backoff (B-39).
+- [x] **A3.** Relay đã nằm trong `libs/cinetix-outbox` (`OutboxEventPublisher` + `OutboxAutoConfiguration`), bỏ 3 bản copy ở service. Claim batch bằng `FOR UPDATE SKIP LOCKED`; backoff `min(1s·2^n, 60s)` qua cột `retry_after` (migration `V1_1`, service bật `flyway.out-of-order`). Test: `OutboxEventPublisherTest`, `OutboxAutoConfigurationTest`, `OutboxJpaRepositoryTest` (Testcontainers, **skip khi Docker tắt, cần chạy lại khi có Docker**). *Chưa làm:* publisher confirms (outbox polling đã đảm bảo at-least-once); chưa chạy thử service thật qua docker-compose.
 - [x] **A4.** Consumer idempotency (inbox) ở booking, ticket, notification. Chi tiết:
   - `ProcessedEventStore.markIfFirst` dùng `INSERT ... ON CONFLICT DO NOTHING` trên `processed_events(event_id, consumer_group)`. Ticket và notification có thêm migration V2.
   - Consumer gói việc đánh dấu và xử lý nghiệp vụ trong cùng một `TransactionTemplate`, chỉ ack sau khi commit.

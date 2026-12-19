@@ -64,7 +64,7 @@ Cả hai cần retry có backoff (D3). **Payment hoàn tất sau khi booking đ�
 | B-36 | ArgoCD `repoURL` vẫn là placeholder | `infrastructure/argocd/applicationset.yaml:61` |
 | B-37 | Credential yếu commit thẳng vào repo; mọi port mở ra host; Keycloak chạy `start-dev` (C-2, H-7, H-8) | `docker-compose.yml` |
 | B-38 | Không có realm export cho Keycloak; seed SQL không được mount nên phải chạy tay | `infrastructure/docker/` |
-| B-39 | Outbox relay không dùng `FOR UPDATE SKIP LOCKED`, nên chạy nhiều replica (HPA min 2) sẽ publish trùng | `OutboxEventPublisherAdapter.relay()` |
+| B-39 | ✅ **ĐÃ SỬA 2026-12-19.** Relay chuyển vào `libs/cinetix-outbox`, `findPendingBatch` dùng `FOR UPDATE SKIP LOCKED`; test đồng thời trong `OutboxJpaRepositoryTest`. Outbox relay không dùng `FOR UPDATE SKIP LOCKED`, nên chạy nhiều replica (HPA min 2) sẽ publish trùng | `OutboxEventPublisher.relay()` |
 | B-40 | STOMP simple broker in-memory, trong khi HPA min 2 replica, nên broadcast không tới client đang kết nối ở pod khác | `showtime/chat WebSocketConfig` |
 
 ## Frontend
