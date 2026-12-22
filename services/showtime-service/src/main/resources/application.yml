@@ -73,6 +73,11 @@ management:
 cinetix:
   outbox:
     relay-interval-ms: 500
+  security:
+    public-paths:
+      - "GET /api/v1/showtimes"
+      - "GET /api/v1/showtimes/**"
+      - "/ws/**"
 
 logging:
   pattern:
