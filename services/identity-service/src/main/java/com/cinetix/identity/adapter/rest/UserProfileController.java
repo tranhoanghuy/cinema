@@ -4,6 +4,7 @@ import com.cinetix.common.web.ApiResponse;
 import com.cinetix.identity.domain.model.UserProfile;
 import com.cinetix.identity.infrastructure.persistence.UserProfileJpaRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -47,6 +48,7 @@ public class UserProfileController {
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<UserProfileDto>> getById(@PathVariable UUID id) {
         return userRepo.findById(id)
             .map(p -> ResponseEntity.ok(ApiResponse.success(toDto(p))))

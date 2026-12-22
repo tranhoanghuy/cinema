@@ -4,6 +4,7 @@ import com.cinetix.chat.application.ChatApplicationService;
 import com.cinetix.chat.domain.model.ChatMessage;
 import com.cinetix.chat.domain.model.Conversation;
 import com.cinetix.common.web.ApiResponse;
+import com.cinetix.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -40,13 +41,20 @@ public class ChatController {
         @PathVariable UUID id,
         @RequestParam(defaultValue = "0") int page,
         @RequestParam(defaultValue = "50") int size) {
+        requireParticipant(id);
         return ResponseEntity.ok(ApiResponse.success(appService.getMessages(id, page, size)));
     }
 
     @PatchMapping("/{id}/close")
     public ResponseEntity<ApiResponse<String>> close(@PathVariable UUID id) {
+        requireParticipant(id);
         appService.closeConversation(id);
         return ResponseEntity.ok(ApiResponse.success("Conversation closed"));
+    }
+
+    private void requireParticipant(UUID conversationId) {
+        CurrentUser.requireOwnerOr(appService.getConversation(conversationId).getCustomerId(),
+            "Conversation", "STAFF", "ADMIN");
     }
 
     public record CreateConversationRequest(String subject) {}
