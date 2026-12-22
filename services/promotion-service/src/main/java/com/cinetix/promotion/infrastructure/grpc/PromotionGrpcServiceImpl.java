@@ -96,7 +96,8 @@ public class PromotionGrpcServiceImpl extends PromotionServiceGrpc.PromotionServ
     @Override
     public void voidVoucher(VoidVoucherRequest request, StreamObserver<VoidVoucherResponse> observer) {
         try {
-            UUID voucherId = UUID.fromString(request.getVoucherId());
+            // voucher_id is optional: the voucher to void is resolved by booking id.
+            UUID voucherId = request.getVoucherId().isBlank() ? null : UUID.fromString(request.getVoucherId());
             UUID bookingId = UUID.fromString(request.getBookingId());
             appService.voidVoucher(voucherId, bookingId, request.getIdempotencyKey());
             observer.onNext(VoidVoucherResponse.newBuilder().setSuccess(true).setStatus("ACTIVE").build());

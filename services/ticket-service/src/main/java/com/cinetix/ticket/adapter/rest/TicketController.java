@@ -1,6 +1,8 @@
 package com.cinetix.ticket.adapter.rest;
 
 import com.cinetix.common.web.ApiResponse;
+import com.cinetix.security.CurrentUser;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.cinetix.ticket.application.TicketApplicationService;
 import com.cinetix.ticket.domain.model.Ticket;
 import lombok.RequiredArgsConstructor;
@@ -21,7 +23,10 @@ public class TicketController {
 
     @GetMapping("/booking/{bookingId}")
     public ResponseEntity<ApiResponse<List<Ticket>>> getByBooking(@PathVariable UUID bookingId) {
-        return ResponseEntity.ok(ApiResponse.success(appService.getByBookingId(bookingId)));
+        List<Ticket> tickets = appService.getByBookingId(bookingId);
+        // All tickets of a booking belong to its customer.
+        if (!tickets.isEmpty()) CurrentUser.requireOwnerOr(tickets.get(0).getCustomerId(), "Booking", "ADMIN");
+        return ResponseEntity.ok(ApiResponse.success(tickets));
     }
 
     @GetMapping("/my")
@@ -31,6 +36,7 @@ public class TicketController {
     }
 
     @PostMapping("/{id}/validate")
+    @PreAuthorize("hasAnyRole('STAFF', 'ADMIN')")
     public ResponseEntity<ApiResponse<Ticket>> validate(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.success(appService.validateAndUse(id)));
     }

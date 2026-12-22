@@ -8,6 +8,7 @@ import com.cinetix.booking.domain.model.valueobject.BookingId;
 import com.cinetix.booking.domain.port.inbound.*;
 import com.cinetix.common.web.ApiResponse;
 import com.cinetix.common.web.PagedResponse;
+import com.cinetix.security.CurrentUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -45,10 +46,7 @@ public class BookingController {
             @AuthenticationPrincipal Jwt jwt) {
 
         var detail = getBookingUseCase.findById(BookingId.of(bookingId));
-        if (!detail.customerId().equals(extractUserId(jwt))) {
-            throw new com.cinetix.common.exception.BusinessException(
-                "FORBIDDEN", "Access denied");
-        }
+        CurrentUser.requireOwnerOr(detail.customerId(), "Booking", "ADMIN");
         return ApiResponse.success(mapper.toDetailResponse(detail));
     }
 

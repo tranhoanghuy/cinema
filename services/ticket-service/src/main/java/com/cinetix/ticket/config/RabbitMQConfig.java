@@ -33,6 +33,12 @@ public class RabbitMQConfig {
         return BindingBuilder.bind(bookingEventsQueue()).to(cinetixExchange()).with(BOOKING_BIND);
     }
 
+    /** Routes messages dead-lettered by {@link #bookingEventsQueue()} into the DLQ. */
+    @Bean
+    Binding bookingDlqBinding() {
+        return BindingBuilder.bind(bookingEventsDlq()).to(dlxExchange()).with(BOOKING_DLQ);
+    }
+
     @Bean Jackson2JsonMessageConverter messageConverter() { return new Jackson2JsonMessageConverter(); }
     @Bean RabbitTemplate rabbitTemplate(ConnectionFactory cf) {
         var t = new RabbitTemplate(cf); t.setMessageConverter(messageConverter()); return t;

@@ -1,6 +1,7 @@
 package com.cinetix.payment.adapter.rest;
 
 import com.cinetix.common.web.ApiResponse;
+import com.cinetix.security.CurrentUser;
 import com.cinetix.payment.application.PaymentApplicationService;
 import com.cinetix.payment.domain.model.Payment;
 import lombok.RequiredArgsConstructor;
@@ -19,12 +20,12 @@ public class PaymentController {
 
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<PaymentDto>> getById(@PathVariable UUID id) {
-        return ResponseEntity.ok(ApiResponse.success(toDto(appService.getById(id))));
+        return ResponseEntity.ok(ApiResponse.success(toDto(owned(appService.getById(id)))));
     }
 
     @GetMapping("/booking/{bookingId}")
     public ResponseEntity<ApiResponse<PaymentDto>> getByBooking(@PathVariable UUID bookingId) {
-        return ResponseEntity.ok(ApiResponse.success(toDto(appService.getByBookingId(bookingId))));
+        return ResponseEntity.ok(ApiResponse.success(toDto(owned(appService.getByBookingId(bookingId)))));
     }
 
     /** PSP webhook callback - mark payment as completed */
@@ -43,6 +44,11 @@ public class PaymentController {
         @RequestBody Map<String, String> body) {
         String reason = body.getOrDefault("reason", "Payment failed");
         return ResponseEntity.ok(ApiResponse.success(toDto(appService.failPayment(id, reason))));
+    }
+
+    private static Payment owned(Payment p) {
+        CurrentUser.requireOwnerOr(p.getCustomerId(), "Payment", "ADMIN");
+        return p;
     }
 
     private PaymentDto toDto(Payment p) {

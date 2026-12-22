@@ -13,7 +13,7 @@ public enum BookingStatus {
         VOUCHER_APPLIED, Set.of(PAYMENT_PENDING, COMPENSATING, FAILED),
         PAYMENT_PENDING, Set.of(CONFIRMING, COMPENSATING),
         CONFIRMING,      Set.of(CONFIRMED, COMPENSATING),
-        COMPENSATING,    Set.of(CANCELLED),
+        COMPENSATING,    Set.of(CANCELLED, FAILED),
         CONFIRMED,       Set.of(),
         CANCELLED,       Set.of(),
         FAILED,          Set.of()

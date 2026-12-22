@@ -26,6 +26,16 @@ export const useBookingStore = defineStore('booking', () => {
     }
   }
 
+  /** Drops the given seats from the selection; returns the ones that were selected. */
+  function removeSeats(seatIds: string[]): SeatStatus[] {
+    const removed = seatIds.map(id => selected.value.get(id)).filter((s): s is SeatStatus => !!s)
+    if (removed.length === 0) return []
+    const next = new Map(selected.value)
+    removed.forEach(s => next.delete(s.seatId))
+    selected.value = next
+    return removed
+  }
+
   function clearSelection(): void {
     selected.value = new Map()
   }
@@ -37,5 +47,5 @@ export const useBookingStore = defineStore('booking', () => {
   }
 
   return { showtime, movie, selected, selectedList, totalPrice, seatCount,
-           setContext, toggleSeat, clearSelection, reset }
+           setContext, toggleSeat, removeSeats, clearSelection, reset }
 })

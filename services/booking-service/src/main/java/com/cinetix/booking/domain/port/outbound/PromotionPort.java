@@ -10,9 +10,17 @@ public interface PromotionPort {
     VoucherResult validateVoucher(VoucherCode code, CustomerId customerId,
                                    Money orderAmount, ShowtimeId showtimeId);
 
-    void redeemVoucher(VoucherCode code, BookingId bookingId, CustomerId customerId);
+    /** Reserves the voucher for this booking (saga step, compensated by {@link #voidVoucher}). */
+    RedeemResult redeemVoucher(VoucherCode code, String voucherId, BookingId bookingId,
+                               CustomerId customerId, Money discount);
 
+    /** Releases the voucher held by this booking. Throws if the promotion service rejects it. */
     void voidVoucher(VoucherCode code, BookingId bookingId);
+
+    sealed interface RedeemResult permits RedeemResult.Redeemed, RedeemResult.Rejected {
+        record Redeemed(String redemptionId) implements RedeemResult {}
+        record Rejected(String errorCode, String message) implements RedeemResult {}
+    }
 
     sealed interface VoucherResult permits VoucherResult.Valid, VoucherResult.Invalid {
         record Valid(String voucherId, String promotionName,

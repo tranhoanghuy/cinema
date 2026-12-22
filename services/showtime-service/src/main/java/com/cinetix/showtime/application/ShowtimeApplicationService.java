@@ -4,23 +4,31 @@ import com.cinetix.showtime.domain.model.*;
 import com.cinetix.showtime.domain.model.valueobject.ShowtimeId;
 import com.cinetix.showtime.infrastructure.persistence.SeatStatusJpaRepository;
 import com.cinetix.showtime.infrastructure.persistence.ShowtimeJpaRepository;
+import com.cinetix.showtime.infrastructure.redis.RedisSeatHoldAdapter;
 import com.cinetix.common.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 @Transactional
+@Slf4j
 public class ShowtimeApplicationService {
+
+    private static final String HELD = "HELD";
 
     private final ShowtimeJpaRepository   showtimeRepo;
     private final SeatStatusJpaRepository seatStatusRepo;
+    private final RedisSeatHoldAdapter    seatHolds;
 
     public Showtime createShowtime(UUID movieId, UUID cinemaId, UUID screenId,
                                     String movieTitle, String cinemaName, String screenName,
@@ -62,10 +70,29 @@ public class ShowtimeApplicationService {
             .orElseThrow(() -> new ResourceNotFoundException("Showtime not found: " + showtimeId));
     }
 
+    /** DB status overlaid with live Redis holds: an AVAILABLE seat with a hold is reported as HELD. */
     @Transactional(readOnly = true)
-    public List<SeatStatusEntry> getSeatStatus(UUID showtimeId) {
-        return seatStatusRepo.findByShowtimeId(showtimeId);
+    public List<SeatView> getSeatStatus(UUID showtimeId) {
+        List<SeatStatusEntry> seats = seatStatusRepo.findByShowtimeId(showtimeId);
+        Set<UUID> held = liveHolds(showtimeId, seats);
+        return seats.stream().map(s -> new SeatView(s.getSeatId(), s.getSeatCode(), s.getCategory(),
+            s.isAvailableInDb() && held.contains(s.getSeatId()) ? HELD : s.getStatus().name(),
+            s.getUnitPrice())).toList();
+    }
+
+    private Set<UUID> liveHolds(UUID showtimeId, List<SeatStatusEntry> seats) {
+        List<UUID> available = seats.stream().filter(SeatStatusEntry::isAvailableInDb)
+            .map(SeatStatusEntry::getSeatId).toList();
+        try {
+            return seatHolds.heldSeats(showtimeId, available);
+        } catch (DataAccessException e) {
+            // The seat map stays usable without Redis; holds are still enforced when booking.
+            log.warn("Could not read seat holds for showtime {}, serving DB status only: {}", showtimeId, e.getMessage());
+            return Set.of();
+        }
     }
 
     public record SeatDefinition(UUID seatId, String seatCode, SeatCategory category) {}
+
+    public record SeatView(UUID seatId, String seatCode, SeatCategory category, String status, long unitPrice) {}
 }

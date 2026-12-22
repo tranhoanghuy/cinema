@@ -101,7 +101,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watchEffect, onMounted } from 'vue'
+import { ref, watch, watchEffect, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
 import 'dayjs/locale/vi'
@@ -110,6 +110,7 @@ dayjs.locale('vi')
 import { showtimeApi }     from '@/api/showtimes'
 import { movieApi }        from '@/api/movies'
 import { useSeatMap }      from '@/composables/useSeatMap'
+import { takenSelections } from '@/composables/seatSync'
 import { useCountdown }    from '@/composables/useCountdown'
 import { useBookingStore } from '@/stores/booking'
 import { useToast }        from '@/composables/useToast'
@@ -135,6 +136,7 @@ const selectionCountdown = useCountdown(() => selectionDeadline.value)
 async function loadData(): Promise<void> {
   loading.value  = true
   loadError.value = null
+  expiredHandled = false
   try {
     showtime.value = await showtimeApi.getById(route.params.id as string)
     bookingStore.setContext(showtime.value, null)
@@ -159,6 +161,15 @@ async function loadData(): Promise<void> {
 function reload(): void { loadData() }
 
 onMounted(loadData)
+
+// A seat the user picked was held or booked by someone else (live update or resync): drop it.
+// Holds are only taken at checkout, so on this page any non-AVAILABLE selected seat is not ours.
+watch(seatMap.seats, seats => {
+  const removed = bookingStore.removeSeats(takenSelections(seats, bookingStore.selected.keys()))
+  if (removed.length > 0) {
+    toast.error(`Ghế ${removed.map(s => s.seatCode).join(', ')} vừa được người khác chọn`)
+  }
+})
 
 // When selection timer expires, clear selection
 let expiredHandled = false

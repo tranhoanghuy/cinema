@@ -55,3 +55,8 @@ logging:
     console: "%d{ISO8601} [%thread] %-5level [%X{traceId:-},%X{spanId:-}] %logger{36} - %msg%n"
   level:
     com.cinetix: DEBUG
+
+cinetix:
+  security:
+    public-paths:
+      - "/ws/**"

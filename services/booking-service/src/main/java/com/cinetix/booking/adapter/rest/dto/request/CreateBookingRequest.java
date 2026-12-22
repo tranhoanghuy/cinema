@@ -20,12 +20,11 @@ public record CreateBookingRequest(
         @Min(0) long price
     ) {}
 
+    /** name/unitPrice are display-only and ignored; the server prices combos from the catalog (A7). */
     public record ComboItem(
-        String comboId,
-        @NotBlank String name,
-        @Min(1) int quantity,
-        @Min(0) long unitPrice
-    ) {
-        public long subtotal() { return unitPrice * quantity; }
-    }
+        @NotNull UUID comboId,
+        String name,
+        @Min(1) @Max(20) int quantity,
+        Long unitPrice
+    ) {}
 }

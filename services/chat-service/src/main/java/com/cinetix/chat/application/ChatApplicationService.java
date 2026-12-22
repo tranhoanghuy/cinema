@@ -57,9 +57,14 @@ public class ChatApplicationService {
         return messageRepo.findByConversationId(conversationId, PageRequest.of(page, size)).getContent();
     }
 
+    @Transactional(readOnly = true)
+    public Conversation getConversation(UUID conversationId) {
+        return conversationRepo.findById(conversationId)
+            .orElseThrow(() -> new ResourceNotFoundException("Conversation"));
+    }
+
     public void closeConversation(UUID conversationId) {
-        Conversation conv = conversationRepo.findById(conversationId)
-            .orElseThrow(() -> new ResourceNotFoundException("Conversation not found: " + conversationId));
+        Conversation conv = getConversation(conversationId);
         conv.close();
         conversationRepo.save(conv);
     }

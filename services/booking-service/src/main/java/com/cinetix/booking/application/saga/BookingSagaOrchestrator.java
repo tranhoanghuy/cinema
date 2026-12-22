@@ -8,6 +8,7 @@ import com.cinetix.booking.domain.model.valueobject.*;
 import com.cinetix.booking.domain.port.outbound.*;
 import com.cinetix.booking.infrastructure.persistence.SagaStateEntity;
 import com.cinetix.booking.infrastructure.persistence.SagaStateJpaRepository;
+import com.cinetix.common.domain.valueobject.Money;
 import com.cinetix.common.exception.BusinessException;
 import com.cinetix.common.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -17,7 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
 
 import java.time.Clock;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -30,6 +34,7 @@ public class BookingSagaOrchestrator {
     private final ShowtimePort showtimePort;
     private final PaymentPort paymentPort;
     private final PromotionPort promotionPort;
+    private final ComboCatalogPort comboCatalogPort;
     private final EventPublisherPort eventPublisher;
     private final Clock clock;
 
@@ -39,6 +44,9 @@ public class BookingSagaOrchestrator {
      */
     @Transactional(noRollbackFor = BusinessException.class)
     public BookingId start(CreateBookingCommand cmd) {
+        // Step 0: price combos from the catalog before anything is created (A7 / B-06).
+        long comboTotal = priceCombos(cmd.combos());
+
         // Step 1: Create booking aggregate
         Booking booking = Booking.initiate(
                 CustomerId.of(cmd.customerId()),
@@ -47,7 +55,7 @@ public class BookingSagaOrchestrator {
                 cmd.movieId(),
                 cmd.selections(),
                 cmd.paymentMethod(),
-                cmd.comboTotal(),
+                comboTotal,
                 clock
         );
 
@@ -76,8 +84,21 @@ public class BookingSagaOrchestrator {
                     "Seats not available: " + String.join(",", f.unavailableSeats()));
         }
 
-        // HoldResult.Success path
-        booking.markSeatsHeld(clock.instant());
+        // HoldResult.Success path. showtime-service is the price authority: client-sent seat
+        // prices are only a display hint and are replaced here (A7 / B-06).
+        Map<SeatId, Money> serverPrices = ((ShowtimePort.HoldResult.Success) holdResult).heldSeats().stream()
+                .filter(s -> s.price() != null)
+                .collect(Collectors.toMap(s -> SeatId.of(s.seatId()),
+                        ShowtimePort.HeldSeat::price, (a, b) -> a));
+        if (!serverPrices.keySet().containsAll(booking.getSeatIds())) {
+            tryReleaseSeats(booking, "Seat price unavailable");
+            booking.fail("Seat price unavailable", clock.instant());
+            bookingRepository.save(booking);
+            eventPublisher.publishAll(booking.pullDomainEvents());
+            updateSaga(booking.getId(), SagaStep.COMPENSATED, "SEAT_PRICE_UNAVAILABLE");
+            throw new BusinessException("SEAT_PRICE_UNAVAILABLE", "Could not price the held seats");
+        }
+        booking.markSeatsHeld(serverPrices, clock.instant());
         updateSaga(booking.getId(), SagaStep.HOLD_SEATS, null);
 
         // Step 6: Validate voucher (optional)
@@ -101,6 +122,22 @@ public class BookingSagaOrchestrator {
             // VoucherResult.Valid path
             PromotionPort.VoucherResult.Valid v = (PromotionPort.VoucherResult.Valid) voucherResult;
             booking.applyVoucher(VoucherCode.of(cmd.voucherCode()), v.discountAmount(), clock.instant());
+
+            // Step 6b: Reserve the voucher now (reversible step, compensated by voidVoucher), so a
+            // single-use voucher cannot be spent by two concurrent bookings.
+            PromotionPort.RedeemResult redeemResult = promotionPort.redeemVoucher(
+                    booking.getAppliedVoucher(), v.voucherId(), booking.getId(),
+                    booking.getCustomerId(), v.discountAmount());
+
+            if (redeemResult instanceof PromotionPort.RedeemResult.Rejected rej) {
+                tryVoidVoucher(booking); // outcome may be unknown (timeout): release defensively
+                tryReleaseSeats(booking, "Voucher redemption failed: " + rej.errorCode());
+                booking.fail("Voucher redemption failed: " + rej.errorCode(), clock.instant());
+                bookingRepository.save(booking);
+                eventPublisher.publishAll(booking.pullDomainEvents());
+                updateSaga(booking.getId(), SagaStep.COMPENSATED, rej.errorCode());
+                throw new BusinessException(rej.errorCode(), rej.message());
+            }
             updateSaga(booking.getId(), SagaStep.VALIDATE_VOUCHER, null);
         }
 
@@ -141,6 +178,22 @@ public class BookingSagaOrchestrator {
         Booking booking = bookingRepository.findById(BookingId.of(bookingId))
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
 
+        BookingStatus status = booking.getStatus();
+        if (status == BookingStatus.CONFIRMED || status == BookingStatus.CONFIRMING) {
+            log.info("Booking {} already {}, ignoring duplicate payment confirmation", bookingId, status);
+            return;
+        }
+        if (status == BookingStatus.CANCELLED || status == BookingStatus.FAILED) {
+            // Late payment: the booking was already compensated (seats/voucher released), but the
+            // customer has now been charged. Refund it; let a failure propagate so the message is
+            // dead-lettered and retried instead of the money being silently kept.
+            log.warn("Payment completed for booking {} in status {}: refunding late payment", bookingId, status);
+            paymentPort.refundPayment(booking.getPaymentId(), booking.getId(),
+                    booking.getFinalAmount(), "Late payment for " + status + " booking");
+            updateSaga(booking.getId(), SagaStep.COMPENSATED, "Late payment refunded");
+            return;
+        }
+
         booking.startConfirming(clock.instant());
         bookingRepository.save(booking);
 
@@ -150,6 +203,9 @@ public class BookingSagaOrchestrator {
             log.error("Failed to confirm seats for booking {}: {}", bookingId, e.getMessage(), e);
             booking.startCompensating("Seat confirmation failed", clock.instant());
             tryRefundPayment(booking);
+            if (booking.hasVoucher()) {
+                tryVoidVoucher(booking);
+            }
             booking.fail("Confirm seats failed", clock.instant());
             bookingRepository.save(booking);
             eventPublisher.publishAll(booking.pullDomainEvents());
@@ -205,6 +261,19 @@ public class BookingSagaOrchestrator {
 
     // ── Private helpers ──────────────────────────────────────────────────────
 
+    private long priceCombos(List<CreateBookingCommand.ComboOrder> combos) {
+        if (combos == null || combos.isEmpty()) return 0L;
+        Map<UUID, Money> prices = comboCatalogPort.activeComboPrices();
+        long total = 0L;
+        for (CreateBookingCommand.ComboOrder order : combos) {
+            Money price = prices.get(order.comboId());
+            if (price == null)
+                throw new BusinessException("COMBO_NOT_AVAILABLE", "Combo not available: " + order.comboId());
+            total = Math.addExact(total, Math.multiplyExact(price.toLong(), (long) order.quantity()));
+        }
+        return total;
+    }
+
     private void tryReleaseSeats(Booking booking, String reason) {
         try {
             showtimePort.releaseSeats(booking.getShowtimeId(), booking.getSeatIds(), booking.getId(), reason);
@@ -223,9 +292,11 @@ public class BookingSagaOrchestrator {
 
     private void tryRefundPayment(Booking booking) {
         try {
-            paymentPort.refundPayment(booking.getPaymentId(), "Booking compensation");
+            paymentPort.refundPayment(booking.getPaymentId(), booking.getId(),
+                    booking.getFinalAmount(), "Booking compensation");
         } catch (Exception e) {
-            log.warn("Failed to refund payment for booking {}: {}", booking.getId(), e.getMessage(), e);
+            // Customer was charged but not refunded: needs retry / manual reconciliation (see roadmap D3).
+            log.error("Failed to refund payment for booking {}: {}", booking.getId(), e.getMessage(), e);
         }
     }
 

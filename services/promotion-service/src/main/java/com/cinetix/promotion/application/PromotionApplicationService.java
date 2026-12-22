@@ -67,15 +67,20 @@ public class PromotionApplicationService {
         if (!voucher.isUsable(customerId, Instant.now()))
             throw new BusinessException("VOUCHER_NOT_USABLE", "Voucher is not usable");
 
+        // The checks above give good error messages; the guarded UPDATE is what makes it race-safe:
+        // of N concurrent redeems, exactly one sees 1 updated row.
         UUID redemptionId = UUID.randomUUID();
-        voucher.redeem(bookingId, redemptionId);
-        voucherRepo.save(voucher);
+        if (voucherRepo.redeemIfActive(voucherId, bookingId, redemptionId, Instant.now()) == 0) {
+            Voucher current = voucherRepo.findById(voucherId)
+                .orElseThrow(() -> new ResourceNotFoundException("Voucher not found: " + voucherId));
+            if (bookingId.equals(current.getBookingId()))
+                return current.getRedemptionId(); // concurrent retry of the same booking won
+            throw new BusinessException("VOUCHER_ALREADY_REDEEMED", "Voucher was redeemed by another booking");
+        }
 
-        // Increment promotion usage
-        promotionRepo.findById(voucher.getPromotionId()).ifPresent(p -> {
-            p.setCurrentUses(p.getCurrentUses() + 1);
-            promotionRepo.save(p);
-        });
+        // Enforces max_uses atomically; throwing rolls back the voucher update above.
+        if (promotionRepo.incrementUsesIfAvailable(voucher.getPromotionId()) == 0)
+            throw new BusinessException("PROMOTION_EXHAUSTED", "Promotion has reached its maximum uses");
 
         log.info("Voucher redeemed: code={} bookingId={} redemptionId={}", code, bookingId, redemptionId);
         return redemptionId;
@@ -88,17 +93,13 @@ public class PromotionApplicationService {
             return;
         }
 
-        try {
-            voucher.voidVoucher();
-            voucherRepo.save(voucher);
-            promotionRepo.findById(voucher.getPromotionId()).ifPresent(p -> {
-                p.setCurrentUses(Math.max(0, p.getCurrentUses() - 1));
-                promotionRepo.save(p);
-            });
-            log.info("Voucher voided: voucherId={} bookingId={}", voucher.getId(), bookingId);
-        } catch (IllegalStateException e) {
-            log.warn("Cannot void voucher {}: {}", voucher.getId(), e.getMessage());
+        // Only the caller that actually releases the voucher gives the use back (idempotent void).
+        if (voucherRepo.releaseIfRedeemedBy(voucher.getId(), bookingId) == 0) {
+            log.info("Voucher {} already released for bookingId={}", voucher.getId(), bookingId);
+            return;
         }
+        promotionRepo.decrementUses(voucher.getPromotionId());
+        log.info("Voucher voided: voucherId={} bookingId={}", voucher.getId(), bookingId);
     }
 
     @Transactional(readOnly = true)

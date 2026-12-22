@@ -123,14 +123,24 @@ public class Booking extends AggregateRoot<BookingId> {
     }
 
     // ── Transitions ───────────────────────────────────────────────────────────
-    public void markSeatsHeld(Instant at) { transition(BookingStatus.SEATS_HELD, at); }
+    /** Seats are held; item prices are replaced by the authoritative server-side prices. */
+    public void markSeatsHeld(Map<SeatId, Money> serverPrices, Instant at) {
+        for (BookingItem item : items)
+            if (!serverPrices.containsKey(item.getSeatId()))
+                throw new IllegalArgumentException("No server price for seat " + item.getSeatId());
+        transition(BookingStatus.SEATS_HELD, at);
+        items.forEach(item -> item.reprice(serverPrices.get(item.getSeatId())));
+        this.subtotalValue    = items.stream().mapToLong(i -> i.getPrice().toLong()).sum();
+        this.finalAmountValue = subtotalValue + comboTotalValue;
+    }
 
     public void applyVoucher(VoucherCode code, Money discount, Instant at) {
+        long discounted = subtotalValue + comboTotalValue - discount.toLong();
+        if (discounted < 0) throw new IllegalArgumentException("Discount exceeds total");
         transition(BookingStatus.VOUCHER_APPLIED, at);
-        this.appliedVoucher    = code;
+        this.appliedVoucher      = code;
         this.discountAmountValue = discount.toLong();
-        this.finalAmountValue  = subtotalValue + comboTotalValue - discountAmountValue;
-        if (finalAmountValue < 0) throw new IllegalArgumentException("Discount exceeds total");
+        this.finalAmountValue    = discounted;
     }
 
     public void markPaymentPending(PaymentId paymentId, String paymentUrl, Instant at) {
@@ -163,8 +173,7 @@ public class Booking extends AggregateRoot<BookingId> {
     }
 
     public void fail(String reason, Instant at) {
-        this.status    = BookingStatus.FAILED;
-        this.updatedAt = at;
+        transition(BookingStatus.FAILED, at);
         registerEvent(new BookingFailedEvent(UUID.randomUUID(), id, reason, at));
     }
 

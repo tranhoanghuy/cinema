@@ -26,6 +26,8 @@ spring:
     enabled: true
     locations: classpath:db/migration
     validate-on-migrate: true
+    # Lib migrations (V1_x, e.g. outbox) can land after service V2+ already ran.
+    out-of-order: true
 
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
@@ -106,6 +108,8 @@ management:
         enabled: true
 
 cinetix:
+  cinema-service:
+    base-url: ${CINEMA_SERVICE_URL:http://localhost:8085}
   outbox:
     relay-interval-ms: 500
     batch-size: 100

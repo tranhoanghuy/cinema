@@ -8,6 +8,8 @@ import com.cinetix.booking.domain.port.outbound.PromotionPort;
 import com.cinetix.common.domain.valueobject.Money;
 import com.cinetix.grpc.promotion.v1.PromotionServiceGrpc;
 import com.cinetix.grpc.promotion.v1.RedeemVoucherRequest;
+import com.cinetix.grpc.promotion.v1.RedeemVoucherResponse;
+import com.cinetix.grpc.promotion.v1.VoidVoucherResponse;
 import com.cinetix.grpc.promotion.v1.ValidateVoucherRequest;
 import com.cinetix.grpc.promotion.v1.ValidateVoucherResponse;
 import com.cinetix.grpc.promotion.v1.ValidateVoucherSuccess;
@@ -73,37 +75,51 @@ public class PromotionGrpcAdapter implements PromotionPort {
     }
 
     @Override
-    public void redeemVoucher(VoucherCode code, BookingId bookingId, CustomerId customerId) {
+    public RedeemResult redeemVoucher(VoucherCode code, String voucherId, BookingId bookingId,
+                                      CustomerId customerId, Money discount) {
+        RedeemVoucherRequest request = RedeemVoucherRequest.newBuilder()
+                .setCode(code.toString())
+                .setVoucherId(voucherId)
+                .setCustomerId(customerId.toString())
+                .setBookingId(bookingId.toString())
+                .setDiscountApplied(com.cinetix.grpc.common.v1.Money.newBuilder()
+                        .setAmountMinorUnits(discount.toLong())
+                        .setCurrency("VND")
+                        .build())
+                .setIdempotencyKey(bookingId + "-redeem")
+                .build();
         try {
-            RedeemVoucherRequest request = RedeemVoucherRequest.newBuilder()
-                    .setCode(code.toString())
-                    .setCustomerId(customerId.toString())
-                    .setBookingId(bookingId.toString())
-                    .setIdempotencyKey(bookingId + "-redeem-" + code)
-                    .build();
-
-            stub.withDeadlineAfter(DEADLINE_MS, TimeUnit.MILLISECONDS)
+            RedeemVoucherResponse response = stub
+                    .withDeadlineAfter(DEADLINE_MS, TimeUnit.MILLISECONDS)
                     .redeemVoucher(request);
+            if (response.hasSuccess()) {
+                return new RedeemResult.Redeemed(response.getSuccess().getRedemptionId());
+            }
+            return new RedeemResult.Rejected(response.getError().getCode(), response.getError().getMessage());
         } catch (Exception e) {
+            // Outcome unknown (e.g. deadline exceeded): report rejection; the saga voids defensively.
             log.error("redeemVoucher failed for bookingId={} code={}: {}",
                     bookingId, code, e.getMessage(), e);
+            return new RedeemResult.Rejected("PROMOTION_SERVICE_ERROR", e.getMessage());
         }
     }
 
     @Override
     public void voidVoucher(VoucherCode code, BookingId bookingId) {
-        try {
-            VoidVoucherRequest request = VoidVoucherRequest.newBuilder()
-                    .setVoucherId(code.toString())
-                    .setBookingId(bookingId.toString())
-                    .setReason("Booking cancelled")
-                    .build();
+        // Promotion service voids whatever voucher is held by this booking; voucher_id is not needed.
+        VoidVoucherRequest request = VoidVoucherRequest.newBuilder()
+                .setBookingId(bookingId.toString())
+                .setReason("Booking cancelled")
+                .setIdempotencyKey(bookingId + "-void")
+                .build();
 
-            stub.withDeadlineAfter(DEADLINE_MS, TimeUnit.MILLISECONDS)
-                    .voidVoucher(request);
-        } catch (Exception e) {
-            log.error("voidVoucher failed for bookingId={} code={}: {}",
-                    bookingId, code, e.getMessage(), e);
+        VoidVoucherResponse response = stub
+                .withDeadlineAfter(DEADLINE_MS, TimeUnit.MILLISECONDS)
+                .voidVoucher(request);
+
+        if (!response.getSuccess()) {
+            throw new IllegalStateException("Void rejected for booking " + bookingId + " code=" + code + ": "
+                    + response.getError().getCode() + " - " + response.getError().getMessage());
         }
     }
 }

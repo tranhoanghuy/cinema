@@ -12,8 +12,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "outbox_events",
-    indexes = @Index(name = "idx_outbox_status_created",
-        columnList = "status, created_at"))
+    indexes = @Index(name = "idx_outbox_relay", columnList = "created_at"))
 @Getter
 @Builder
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -58,21 +57,9 @@ public class OutboxEvent {
     @Builder.Default
     private int retryCount = 0;
 
+    @Column(name = "retry_after")
+    private Instant retryAfter;
+
     @Column(name = "error_message")
     private String errorMessage;
-
-    public void markProcessed(Instant at) {
-        this.status = OutboxStatus.PROCESSED;
-        this.processedAt = at;
-    }
-
-    public void incrementRetry(String error) {
-        this.retryCount++;
-        this.errorMessage = error;
-    }
-
-    public void markFailed(String error) {
-        this.status = OutboxStatus.FAILED;
-        this.errorMessage = error;
-    }
 }

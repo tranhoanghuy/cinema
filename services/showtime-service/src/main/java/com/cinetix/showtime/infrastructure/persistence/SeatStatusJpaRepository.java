@@ -1,6 +1,5 @@
 package com.cinetix.showtime.infrastructure.persistence;
 
-import com.cinetix.showtime.domain.model.SeatOccupancyStatus;
 import com.cinetix.showtime.domain.model.SeatStatusEntry;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -22,12 +21,25 @@ public interface SeatStatusJpaRepository extends JpaRepository<SeatStatusEntry, 
 
     Optional<SeatStatusEntry> findByShowtimeIdAndSeatId(UUID showtimeId, UUID seatId);
 
-    @Modifying
-    @Query("UPDATE SeatStatusEntry s SET s.status = :status, s.bookingId = :bookingId, s.confirmedAt = :at " +
-           "WHERE s.showtimeId = :sid AND s.seatId IN :seatIds")
-    int confirmSeats(@Param("sid") UUID showtimeId, @Param("seatIds") List<UUID> seatIds,
-                     @Param("bookingId") UUID bookingId, @Param("status") SeatOccupancyStatus status,
-                     @Param("at") Instant at);
+    /** Books only seats that are still AVAILABLE; the caller compares the row count with the request. */
+    @Modifying(clearAutomatically = true)
+    @Query("""
+        UPDATE SeatStatusEntry s
+        SET s.status = com.cinetix.showtime.domain.model.SeatOccupancyStatus.BOOKED,
+            s.bookingId = :bookingId, s.confirmedAt = :at
+        WHERE s.showtimeId = :sid AND s.seatId IN :seatIds
+          AND s.status = com.cinetix.showtime.domain.model.SeatOccupancyStatus.AVAILABLE
+        """)
+    int markBooked(@Param("sid") UUID showtimeId, @Param("seatIds") List<UUID> seatIds,
+                   @Param("bookingId") UUID bookingId, @Param("at") Instant at);
+
+    @Query("""
+        SELECT COUNT(s) FROM SeatStatusEntry s
+        WHERE s.showtimeId = :sid AND s.seatId IN :seatIds AND s.bookingId = :bookingId
+          AND s.status = com.cinetix.showtime.domain.model.SeatOccupancyStatus.BOOKED
+        """)
+    long countBookedBy(@Param("sid") UUID showtimeId, @Param("seatIds") List<UUID> seatIds,
+                      @Param("bookingId") UUID bookingId);
 
     @Query("SELECT COUNT(s) FROM SeatStatusEntry s WHERE s.showtimeId = :sid AND s.status = 'AVAILABLE'")
     int countAvailableSeats(@Param("sid") UUID showtimeId);

@@ -2,7 +2,7 @@ package com.cinetix.payment.application;
 
 import com.cinetix.payment.domain.event.*;
 import com.cinetix.payment.domain.model.*;
-import com.cinetix.payment.infrastructure.messaging.OutboxEventPublisherAdapter;
+import com.cinetix.outbox.OutboxEventPublisher;
 import com.cinetix.payment.infrastructure.persistence.PaymentJpaRepository;
 import com.cinetix.payment.infrastructure.persistence.RefundJpaRepository;
 import com.cinetix.common.exception.BusinessException;
@@ -24,7 +24,7 @@ public class PaymentApplicationService {
 
     private final PaymentJpaRepository      paymentRepo;
     private final RefundJpaRepository       refundRepo;
-    private final OutboxEventPublisherAdapter publisher;
+    private final OutboxEventPublisher        publisher;
 
     /** Initiate a payment. Returns the new Payment or the existing one if idempotency key matches. */
     public Payment initiatePayment(UUID bookingId, UUID customerId, long amount, String currency,
