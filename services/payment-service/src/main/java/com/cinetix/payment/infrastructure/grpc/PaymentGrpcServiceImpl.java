@@ -33,7 +33,10 @@ public class PaymentGrpcServiceImpl extends PaymentServiceGrpc.PaymentServiceImp
             Payment payment = appService.initiatePayment(
                 bookingId, customerId, amount, currency,
                 request.getMethod(), request.getIdempotencyKey(),
-                request.getReturnUrl(), request.getDescription()
+                request.getReturnUrl(), request.getDescription(),
+                request.hasExpiresAt()
+                    ? Instant.ofEpochSecond(request.getExpiresAt().getSeconds(), request.getExpiresAt().getNanos())
+                    : null
             );
 
             observer.onNext(InitiatePaymentResponse.newBuilder()

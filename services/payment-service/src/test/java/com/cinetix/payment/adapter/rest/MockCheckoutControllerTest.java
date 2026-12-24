@@ -1,5 +1,6 @@
 package com.cinetix.payment.adapter.rest;
 
+import com.cinetix.common.exception.BusinessException;
 import com.cinetix.common.exception.ResourceNotFoundException;
 import com.cinetix.payment.application.PaymentApplicationService;
 import com.cinetix.payment.application.PspWebhook;
@@ -19,6 +20,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -42,7 +44,7 @@ class MockCheckoutControllerTest {
     void setUp() {
         PaymentApplicationService service = mock(PaymentApplicationService.class);
         Payment payment = Payment.initiate(UUID.randomUUID(), owner, 120_000, "VND",
-            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", 15);
+            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", Instant.now().plusSeconds(540));
         when(service.getById(paymentId)).thenReturn(payment);
         WebhookSender sender = (body, header) -> {
             sentBody.set(body);
@@ -86,6 +88,21 @@ class MockCheckoutControllerTest {
     }
 
     @Test
+    void expiredSession_isRefused_andNoWebhookIsSent() {
+        // Like a real PSP closing its hosted page: no charge after the deadline booking gave (B-45).
+        signIn(owner);
+        PaymentApplicationService service = mock(PaymentApplicationService.class);
+        when(service.getById(paymentId)).thenReturn(Payment.initiate(UUID.randomUUID(), owner, 120_000, "VND",
+            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", Instant.now().minusSeconds(1)));
+        controller = new MockCheckoutController(service, signature, (b, h) -> { sentBody.set(b); return 200; }, mapper);
+
+        assertThatThrownBy(() -> controller.checkout(paymentId, Map.of("outcome", "SUCCESS")))
+            .isInstanceOf(BusinessException.class)
+            .satisfies(e -> assertThat(((BusinessException) e).getErrorCode()).isEqualTo("PAYMENT_EXPIRED"));
+        assertThat(sentBody.get()).isNull();
+    }
+
+    @Test
     void otherCustomer_cannotPayForSomeoneElse() {
         signIn(UUID.randomUUID());
         assertThatThrownBy(() -> controller.checkout(paymentId, Map.of("outcome", "SUCCESS")))
@@ -96,7 +113,7 @@ class MockCheckoutControllerTest {
     private PaymentApplicationService mockServiceReturningPayment() {
         PaymentApplicationService service = mock(PaymentApplicationService.class);
         when(service.getById(paymentId)).thenReturn(Payment.initiate(UUID.randomUUID(), owner, 120_000, "VND",
-            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", 15));
+            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", Instant.now().plusSeconds(540)));
         return service;
     }
 

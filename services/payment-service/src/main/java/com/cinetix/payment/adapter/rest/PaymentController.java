@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
 import java.util.UUID;
 
 @RestController
@@ -34,9 +35,9 @@ public class PaymentController {
 
     private PaymentDto toDto(Payment p) {
         return new PaymentDto(p.getId(), p.getBookingId(), p.getAmount(), p.getCurrency(),
-            p.getStatus().name(), p.getMethod().name(), p.getPaymentUrl());
+            p.getStatus().name(), p.getMethod().name(), p.getPaymentUrl(), p.getExpiresAt());
     }
 
     public record PaymentDto(UUID id, UUID bookingId, long amount, String currency,
-                              String status, String method, String paymentUrl) {}
+                              String status, String method, String paymentUrl, Instant expiresAt) {}
 }

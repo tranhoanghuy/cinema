@@ -17,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -39,6 +40,10 @@ public class MockCheckoutController {
     public ResponseEntity<ApiResponse<Void>> checkout(@PathVariable UUID id, @RequestBody Map<String, String> body) {
         Payment payment = appService.getById(id);
         CurrentUser.requireOwnerOr(payment.getCustomerId(), "Payment");
+        if (payment.isExpired(Instant.now())) {
+            // A real PSP closes its hosted page at the deadline booking gave (B-45).
+            throw new BusinessException("PAYMENT_EXPIRED", "Phiên thanh toán đã hết hạn, vui lòng đặt vé lại");
+        }
 
         Outcome outcome;
         try {

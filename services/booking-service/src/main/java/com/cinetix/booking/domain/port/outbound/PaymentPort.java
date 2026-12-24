@@ -3,12 +3,14 @@ package com.cinetix.booking.domain.port.outbound;
 import com.cinetix.booking.domain.model.valueobject.*;
 import com.cinetix.common.domain.valueobject.Money;
 
+import java.time.Instant;
 import java.util.function.Consumer;
 
 public interface PaymentPort {
 
+    /** {@code expiresAt}: when the PSP session must close, derived from the booking's expiry (B-45). */
     PaymentResult initiatePayment(BookingId bookingId, CustomerId customerId,
-                                   Money amount, String method);
+                                   Money amount, String method, Instant expiresAt);
 
     /** Refunds {@code amount} of a completed payment. Throws if the payment service rejects it. */
     void refundPayment(PaymentId paymentId, BookingId bookingId, Money amount, String reason);

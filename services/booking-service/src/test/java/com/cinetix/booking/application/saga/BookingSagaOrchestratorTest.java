@@ -109,7 +109,7 @@ class BookingSagaOrchestratorTest {
                 Money.ofVnd(SEAT_PRICE - DISCOUNT)));
         when(promotionPort.redeemVoucher(any(), any(), any(), any(), any()))
             .thenReturn(new RedeemResult.Redeemed("red-1"));
-        when(paymentPort.initiatePayment(any(), any(), any(), any()))
+        when(paymentPort.initiatePayment(any(), any(), any(), any(), any()))
             .thenReturn(PaymentResult.success(PAYMENT_ID, "http://pay", "SIM"));
     }
 
@@ -150,7 +150,7 @@ class BookingSagaOrchestratorTest {
             .isInstanceOf(BusinessException.class)
             .hasFieldOrPropertyWithValue("errorCode", "COUPLE_SEAT_UNPAIRED");
         verify(showtimePort).releaseSeats(any(), any(), any(), anyString());
-        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
+        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any(), any());
         assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
     }
 
@@ -166,12 +166,25 @@ class BookingSagaOrchestratorTest {
     }
 
     @Test
+    void start_alignsSeatHoldAndPaymentDeadlineWithTheBookingExpiry() {
+        // B-45: booking 10:00 -> expires 10:10. Payment closes a minute earlier so a last-second payment
+        // reaches booking before the expiry job; seats are held two minutes longer so the job can
+        // cancel the booking before anyone else can take them.
+        saga.start(command(SEAT_PRICE, null));
+
+        assertThat(saved.get().getExpiresAt()).isEqualTo(Instant.parse("2026-12-09T10:10:00Z"));
+        verify(showtimePort).holdSeats(any(), any(), any(), eq(12 * 60));
+        verify(paymentPort).initiatePayment(any(), any(), any(), anyString(),
+            eq(Instant.parse("2026-12-09T10:09:00Z")));
+    }
+
+    @Test
     void start_pricesCombosFromCatalog() {
         saga.start(command(SEAT_PRICE, null, List.of(new CreateBookingCommand.ComboOrder(COMBO_ID, 2))));
 
         assertThat(saved.get().getComboTotal().toLong()).isEqualTo(2 * COMBO_PRICE);
         verify(paymentPort).initiatePayment(any(), any(),
-            argThat(m -> m.toLong() == SEAT_PRICE + 2 * COMBO_PRICE), anyString());
+            argThat(m -> m.toLong() == SEAT_PRICE + 2 * COMBO_PRICE), anyString(), any());
     }
 
     @Test
@@ -200,7 +213,7 @@ class BookingSagaOrchestratorTest {
         saga.start(command(1, null)); // tampered client: 1 VND per seat
 
         verify(paymentPort).initiatePayment(any(), any(),
-            argThat(m -> m.toLong() == SEAT_PRICE), anyString());
+            argThat(m -> m.toLong() == SEAT_PRICE), anyString(), any());
         assertThat(saved.get().getSubtotal().toLong()).isEqualTo(SEAT_PRICE);
         assertThat(saved.get().getItems().get(0).getPrice().toLong()).isEqualTo(SEAT_PRICE);
     }
@@ -223,7 +236,7 @@ class BookingSagaOrchestratorTest {
                 e -> assertThat(e.getErrorCode()).isEqualTo("SEAT_PRICE_UNAVAILABLE"));
 
         verify(showtimePort).releaseSeats(any(), any(), any(), anyString());
-        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
+        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any(), any());
         assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
     }
 
@@ -235,7 +248,7 @@ class BookingSagaOrchestratorTest {
         order.verify(promotionPort).validateVoucher(any(), any(), any(), any());
         order.verify(promotionPort).redeemVoucher(eq(VoucherCode.of("SUMMER50")), eq(VOUCHER_ID),
             eq(bookingId), any(), argThat(m -> m.toLong() == DISCOUNT));
-        order.verify(paymentPort).initiatePayment(any(), any(), any(), any());
+        order.verify(paymentPort).initiatePayment(any(), any(), any(), any(), any());
         assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.PAYMENT_PENDING);
     }
 
@@ -251,7 +264,7 @@ class BookingSagaOrchestratorTest {
         verify(showtimePort).releaseSeats(any(), any(), any(), anyString());
         // Redeem may have succeeded server-side despite a client error (e.g. timeout): void defensively.
         verify(promotionPort).voidVoucher(eq(VoucherCode.of("SUMMER50")), any());
-        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
+        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any(), any());
         assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
     }
 
@@ -269,7 +282,7 @@ class BookingSagaOrchestratorTest {
         // Nothing was held, so there is nothing to release.
         verify(showtimePort, never()).releaseSeats(any(), any(), any(), anyString());
         verify(promotionPort, never()).validateVoucher(any(), any(), any(), any());
-        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
+        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any(), any());
         assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
         verify(eventPublisher).publishAll(argThat(events ->
             events.stream().anyMatch(BookingFailedEvent.class::isInstance)));
@@ -287,13 +300,13 @@ class BookingSagaOrchestratorTest {
         verify(showtimePort).releaseSeats(any(), any(), any(), anyString());
         verify(promotionPort, never()).redeemVoucher(any(), any(), any(), any(), any());
         verify(promotionPort, never()).voidVoucher(any(), any());
-        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
+        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any(), any());
         assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
     }
 
     @Test
     void start_paymentInitiationFails_voidsVoucher_releasesSeats_andFails() {
-        when(paymentPort.initiatePayment(any(), any(), any(), any()))
+        when(paymentPort.initiatePayment(any(), any(), any(), any(), any()))
             .thenReturn(PaymentResult.failure("PSP_UNAVAILABLE", "psp down"));
 
         assertThatThrownBy(() -> saga.start(commandWithVoucher()))
@@ -308,7 +321,7 @@ class BookingSagaOrchestratorTest {
 
     @Test
     void start_compensationErrorsAreSwallowed_soBookingStillFails() {
-        when(paymentPort.initiatePayment(any(), any(), any(), any()))
+        when(paymentPort.initiatePayment(any(), any(), any(), any(), any()))
             .thenReturn(PaymentResult.failure("PSP_UNAVAILABLE", "psp down"));
         doThrow(new IllegalStateException("promotion down")).when(promotionPort).voidVoucher(any(), any());
         doThrow(new IllegalStateException("showtime down"))

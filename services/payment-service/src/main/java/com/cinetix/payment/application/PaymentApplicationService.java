@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -27,10 +28,19 @@ public class PaymentApplicationService {
     private final OutboxEventPublisher        publisher;
     private final CheckoutUrl               checkoutUrl;
 
-    /** Initiate a payment. Returns the new Payment or the existing one if idempotency key matches. */
+    /**
+     * Used when booking-service sends no deadline (older caller). Stays inside its 10 min booking,
+     * one minute short like the deadline booking computes itself (B-45).
+     */
+    static final Duration DEFAULT_SESSION = Duration.ofMinutes(9);
+
+    /**
+     * Initiate a payment. Returns the new Payment or the existing one if idempotency key matches.
+     * {@code expiresAt} is when the checkout session closes, derived by booking from its own expiry.
+     */
     public Payment initiatePayment(UUID bookingId, UUID customerId, long amount, String currency,
                                     String methodStr, String idempotencyKey,
-                                    String returnUrl, String description) {
+                                    String returnUrl, String description, Instant expiresAt) {
         // Idempotency check
         var existing = paymentRepo.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
@@ -47,7 +57,8 @@ public class PaymentApplicationService {
         String paymentUrl  = checkoutUrl.forBooking(bookingId);
 
         Payment payment = Payment.initiate(bookingId, customerId, amount, currency,
-            method, pspProvider, paymentUrl, idempotencyKey, 15);
+            method, pspProvider, paymentUrl, idempotencyKey,
+            expiresAt != null ? expiresAt : Instant.now().plus(DEFAULT_SESSION));
         paymentRepo.save(payment);
 
         publisher.publishAll(List.of(new PaymentInitiatedEvent(

@@ -75,7 +75,7 @@ public class BookingSagaOrchestrator {
                 booking.getShowtimeId(),
                 booking.getSeatIds(),
                 booking.getId(),
-                600
+                booking.seatHoldTtlSeconds(clock)
         );
 
         if (holdResult instanceof ShowtimePort.HoldResult.Failure f) {
@@ -164,7 +164,8 @@ public class BookingSagaOrchestrator {
                 booking.getId(),
                 booking.getCustomerId(),
                 booking.getFinalAmount(),
-                booking.getPaymentMethod()
+                booking.getPaymentMethod(),
+                booking.paymentDeadline()
         );
 
         if (paymentResult instanceof PaymentPort.PaymentResult.Failure f) {

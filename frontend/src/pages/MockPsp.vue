@@ -24,7 +24,11 @@
         </div>
       </div>
 
-      <template v-if="payment.status === 'PENDING'">
+      <template v-if="canPay">
+        <p v-if="payment.expiresAt" class="text-center text-sm"
+           :class="countdown.isWarning.value ? 'text-yellow-400' : 'text-gray-400'">
+          Phiên thanh toán còn <span class="font-mono font-semibold">{{ countdown.display.value }}</span>
+        </p>
         <button class="btn-primary w-full" :disabled="submitting" @click="pay('SUCCESS')">
           Thanh toán thành công
         </button>
@@ -35,6 +39,10 @@
           Máy chủ sẽ ký webhook bằng HMAC và gửi tới payment-service như một PSP thật.
         </p>
       </template>
+      <p v-else-if="payment.status === 'PENDING'" class="text-center text-sm text-red-400">
+        Phiên thanh toán đã hết hạn, bạn chưa bị trừ tiền.
+        <RouterLink :to="confirmationRoute" class="text-brand">Xem đặt vé</RouterLink>
+      </p>
       <p v-else class="text-center text-sm text-gray-400">
         Thanh toán này đã ở trạng thái {{ payment.status }}.
         <RouterLink :to="confirmationRoute" class="text-brand">Xem đặt vé</RouterLink>
@@ -49,6 +57,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { paymentApi, type MockOutcome, type Payment } from '@/api/payments'
 import { useToast } from '@/composables/useToast'
 import Spinner from '@/components/common/Spinner.vue'
+import { useCountdown } from '@/composables/useCountdown'
+import { paymentSessionOpen } from '@/domain/paymentSession'
 
 const route  = useRoute()
 const router = useRouter()
@@ -60,11 +70,19 @@ const loading    = ref(true)
 const loadError  = ref('')
 const submitting = ref(false)
 
+const countdown = useCountdown(() => payment.value?.expiresAt)
+// Re-evaluated every tick through countdown.remaining, so the buttons lock at the deadline.
+const canPay = computed(() => {
+  void countdown.remaining.value
+  return payment.value !== null && paymentSessionOpen(payment.value, Date.now())
+})
+
 const confirmationRoute = computed(() => ({ name: 'BookingConfirmation', params: { id: bookingId } }))
 
 onMounted(async () => {
   try {
     payment.value = await paymentApi.getByBooking(bookingId)
+    countdown.start()
   } catch (e) {
     loadError.value = (e as Error).message
   } finally {

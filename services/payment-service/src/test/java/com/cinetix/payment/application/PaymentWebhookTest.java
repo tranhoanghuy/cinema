@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Optional;
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,7 +38,7 @@ class PaymentWebhookTest {
         service = new PaymentApplicationService(paymentRepo, mock(RefundJpaRepository.class), publisher,
             new CheckoutUrl("/mock-psp/booking/{bookingId}"));
         payment = Payment.initiate(UUID.randomUUID(), UUID.randomUUID(), AMOUNT, "VND",
-            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", 15);
+            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", Instant.now().plusSeconds(540));
         when(paymentRepo.findById(paymentId)).thenReturn(Optional.of(payment));
     }
 
@@ -126,9 +127,32 @@ class PaymentWebhookTest {
         UUID bookingId = UUID.randomUUID();
 
         Payment created = service.initiatePayment(bookingId, UUID.randomUUID(), AMOUNT, "VND",
-            "VNPAY", "new", null, "desc");
+            "VNPAY", "new", null, "desc", null);
 
         assertThat(created.getPaymentUrl()).isEqualTo("/mock-psp/booking/" + bookingId);
+    }
+
+    @Test
+    void initiate_usesTheDeadlineFromBooking() {
+        when(paymentRepo.findByIdempotencyKey("new")).thenReturn(Optional.empty());
+        Instant deadline = Instant.now().plusSeconds(300);
+
+        Payment created = service.initiatePayment(UUID.randomUUID(), UUID.randomUUID(), AMOUNT, "VND",
+            "VNPAY", "new", null, "desc", deadline);
+
+        assertThat(created.getExpiresAt()).isEqualTo(deadline);
+    }
+
+    @Test
+    void initiate_withoutDeadline_closesWithinTheBookingLifetime() {
+        // An older booking-service that does not send expires_at: stay inside its 10 min booking.
+        when(paymentRepo.findByIdempotencyKey("new")).thenReturn(Optional.empty());
+        Instant before = Instant.now();
+
+        Payment created = service.initiatePayment(UUID.randomUUID(), UUID.randomUUID(), AMOUNT, "VND",
+            "VNPAY", "new", null, "desc", null);
+
+        assertThat(created.getExpiresAt()).isBetween(before.plusSeconds(540), Instant.now().plusSeconds(540));
     }
 
     private PspWebhook hook(Outcome outcome, long amount) {

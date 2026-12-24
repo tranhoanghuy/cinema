@@ -2,6 +2,7 @@ package com.cinetix.payment.domain.model;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,8 +26,20 @@ class PaymentTest {
         assertThat(p.getStatus()).isEqualTo(PaymentStatus.COMPLETED);
     }
 
+    @Test
+    void initiate_keepsTheDeadlineBookingGave() {
+        // B-45: the session used to live a fixed 15 min, outliving the 10 min booking.
+        Instant deadline = Instant.parse("2026-12-24T10:09:00Z");
+        Payment p = Payment.initiate(UUID.randomUUID(), UUID.randomUUID(), 100_000, "VND",
+            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", deadline);
+
+        assertThat(p.getExpiresAt()).isEqualTo(deadline);
+        assertThat(p.isExpired(deadline.minusSeconds(1))).isFalse();
+        assertThat(p.isExpired(deadline.plusSeconds(1))).isTrue();
+    }
+
     static Payment pending() {
         return Payment.initiate(UUID.randomUUID(), UUID.randomUUID(), 100_000, "VND",
-            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", 15);
+            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", Instant.now().plusSeconds(540));
     }
 }

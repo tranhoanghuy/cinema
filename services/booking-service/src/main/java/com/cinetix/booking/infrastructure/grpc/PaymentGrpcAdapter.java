@@ -11,11 +11,13 @@ import com.cinetix.grpc.payment.v1.InitiatePaymentSuccess;
 import com.cinetix.grpc.payment.v1.PaymentServiceGrpc;
 import com.cinetix.grpc.payment.v1.RefundPaymentRequest;
 import com.cinetix.grpc.payment.v1.RefundPaymentResponse;
+import com.google.protobuf.Timestamp;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import lombok.extern.slf4j.Slf4j;
 import net.devh.boot.grpc.client.inject.GrpcClient;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 
 @Component
@@ -30,7 +32,7 @@ public class PaymentGrpcAdapter implements PaymentPort {
     @Override
     @CircuitBreaker(name = "payment-service", fallbackMethod = "initiatePaymentFallback")
     public PaymentResult initiatePayment(BookingId bookingId, CustomerId customerId,
-                                         Money amount, String method) {
+                                         Money amount, String method, Instant expiresAt) {
         com.cinetix.grpc.common.v1.Money protoMoney = com.cinetix.grpc.common.v1.Money.newBuilder()
                 .setAmountMinorUnits(amount.toLong())
                 .setCurrency("VND")
@@ -42,6 +44,8 @@ public class PaymentGrpcAdapter implements PaymentPort {
                 .setAmount(protoMoney)
                 .setMethod(method)
                 .setIdempotencyKey(bookingId + "-pay")
+                .setExpiresAt(Timestamp.newBuilder()
+                        .setSeconds(expiresAt.getEpochSecond()).setNanos(expiresAt.getNano()).build())
                 .build();
 
         InitiatePaymentResponse response = stub
@@ -64,7 +68,7 @@ public class PaymentGrpcAdapter implements PaymentPort {
     public PaymentPort.PaymentResult initiatePaymentFallback(BookingId bookingId,
                                                               CustomerId customerId,
                                                               Money amount, String method,
-                                                              Throwable ex) {
+                                                              Instant expiresAt, Throwable ex) {
         log.error("initiatePayment circuit breaker fallback: {}", ex.getMessage());
         return PaymentPort.PaymentResult.failure("PAYMENT_SERVICE_UNAVAILABLE",
                 "Payment service unavailable");
