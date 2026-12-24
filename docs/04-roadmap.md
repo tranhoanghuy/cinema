@@ -7,7 +7,7 @@
 
 - [x] **A1.** Sửa B-01: relay gửi raw JSON bytes. Đã có unit test hồi quy ở 3 service. *(Chưa kiểm tra trên RabbitMQ UI vì Docker chưa chạy.)*
 - [x] **A2.** Bind DLQ vào DLX (B-02), có test. *(Chưa làm: alert hoặc metric khi DLQ có message. Tạm thời xem trên RabbitMQ UI. Có thể gộp vào E3.)*
-- [x] **A3.** Relay đã nằm trong `libs/cinetix-outbox` (`OutboxEventPublisher` + `OutboxAutoConfiguration`), bỏ 3 bản copy ở service. Claim batch bằng `FOR UPDATE SKIP LOCKED`; backoff `min(1s·2^n, 60s)` qua cột `retry_after` (migration `V1_1`, service bật `flyway.out-of-order`). Test: `OutboxEventPublisherTest`, `OutboxAutoConfigurationTest`, `OutboxJpaRepositoryTest` (Testcontainers, **skip khi Docker tắt, cần chạy lại khi có Docker**). *Chưa làm:* publisher confirms. *Đính chính 2026-12-24:* outbox polling **chưa** đảm bảo at-least-once, xem B-41, B-42 và G1; chưa chạy thử service thật qua docker-compose.
+- [x] **A3.** Relay đã nằm trong `libs/cinetix-outbox` (`OutboxEventPublisher` + `OutboxAutoConfiguration`), bỏ 3 bản copy ở service. Claim batch bằng `FOR UPDATE SKIP LOCKED`; backoff `min(1s·2^n, 60s)` qua cột `retry_after` (migration `V1_1`, service bật `flyway.out-of-order`). Test: `OutboxEventPublisherTest`, `OutboxAutoConfigurationTest`, `OutboxJpaRepositoryTest` (Testcontainers, **skip khi Docker tắt, cần chạy lại khi có Docker**). *Đính chính 2026-12-24:* bản A3 **chưa** đảm bảo at-least-once (B-41, B-42); G1 đã bổ sung publisher confirm và thử lại không giới hạn. Chưa chạy thử service thật qua docker-compose.
 - [x] **A4.** Consumer idempotency (inbox) ở booking, ticket, notification. Chi tiết:
   - `ProcessedEventStore.markIfFirst` dùng `INSERT ... ON CONFLICT DO NOTHING` trên `processed_events(event_id, consumer_group)`. Ticket và notification có thêm migration V2.
   - Consumer gói việc đánh dấu và xử lý nghiệp vụ trong cùng một `TransactionTemplate`, chỉ ack sau khi commit.
@@ -75,7 +75,7 @@
 
 ## Phase G: Không mất tiền, không mất event (làm trước Phase E)
 
-- [ ] **G1.** Outbox: publisher confirm, không bỏ cuộc khi broker sập, alert cho event FAILED (B-41, B-42).
+- [x] **G1.** *(Xong 2026-12-24 trên `fix/g1-outbox-at-least-once`; chưa chạy với RabbitMQ thật.)* Outbox: publisher confirm, không bỏ cuộc khi broker sập, alert cho event FAILED (B-41, B-42).
 - [ ] **G2.** Mock PSP tắt mặc định, bắt buộc có webhook secret ngoài môi trường dev (B-46). Làm cùng C6.
 - [ ] **G3.** Saga coi gRPC timeout là "chưa rõ kết quả" thay vì thất bại (B-43, B-44). Làm cùng D3, D4.
 - [ ] **G4.** Thống nhất thời hạn booking, giữ ghế và payment (B-45).
