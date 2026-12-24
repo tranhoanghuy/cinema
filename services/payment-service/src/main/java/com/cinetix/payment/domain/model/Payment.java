@@ -98,6 +98,8 @@ public class Payment extends AggregateRoot<UUID> {
     }
 
     public void fail(String reason) {
+        if (status != PaymentStatus.PENDING)
+            throw new IllegalStateException("Cannot fail payment in status: " + status);
         this.status        = PaymentStatus.FAILED;
         this.failureReason = reason;
         this.updatedAt     = Instant.now();

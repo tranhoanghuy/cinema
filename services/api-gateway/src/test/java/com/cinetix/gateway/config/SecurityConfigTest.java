@@ -59,6 +59,17 @@ class SecurityConfigTest {
         client.method(HttpMethod.OPTIONS).uri("/api/v1/bookings").exchange().expectStatus().isOk();
     }
 
+    @Test
+    void pspWebhook_isPublic_becauseItIsSignedInstead() {
+        client.post().uri("/api/v1/payments/webhook").exchange().expectStatus().isOk();
+    }
+
+    @Test
+    void otherPaymentCalls_needAToken() {
+        client.post().uri("/api/v1/payments/1/mock-checkout").exchange().expectStatus().isUnauthorized();
+        client.get().uri("/api/v1/payments/webhook").exchange().expectStatus().isUnauthorized();
+    }
+
     @RestController
     static class Backend {
         @GetMapping({"/api/v1/movies", "/api/v1/movies/1", "/api/v1/cinemas/1/screens", "/api/v1/showtimes/1/seats",
@@ -66,8 +77,11 @@ class SecurityConfigTest {
                      "/ws/showtime/ws/info"})
         String ok() { return "ok"; }
 
-        @PostMapping("/api/v1/movies")
+        @PostMapping({"/api/v1/movies", "/api/v1/payments/webhook", "/api/v1/payments/1/mock-checkout"})
         String create() { return "ok"; }
+
+        @GetMapping("/api/v1/payments/webhook")
+        String webhookGet() { return "ok"; }
 
         @RequestMapping(path = "/api/v1/bookings", method = RequestMethod.OPTIONS)
         String preflight() { return "ok"; }

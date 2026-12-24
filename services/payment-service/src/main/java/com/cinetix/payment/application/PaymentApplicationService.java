@@ -25,6 +25,7 @@ public class PaymentApplicationService {
     private final PaymentJpaRepository      paymentRepo;
     private final RefundJpaRepository       refundRepo;
     private final OutboxEventPublisher        publisher;
+    private final CheckoutUrl               checkoutUrl;
 
     /** Initiate a payment. Returns the new Payment or the existing one if idempotency key matches. */
     public Payment initiatePayment(UUID bookingId, UUID customerId, long amount, String currency,
@@ -41,9 +42,9 @@ public class PaymentApplicationService {
         try { method = PaymentMethod.valueOf(methodStr.toUpperCase()); }
         catch (Exception e) { method = PaymentMethod.VNPAY; }
 
-        // Generate a simulated payment URL (in production, call PSP API here)
+        // A real PSP would return its hosted checkout URL here; we send the customer to the mock PSP page.
         String pspProvider = method.name();
-        String paymentUrl  = buildSimulatedPaymentUrl(bookingId, amount, returnUrl);
+        String paymentUrl  = checkoutUrl.forBooking(bookingId);
 
         Payment payment = Payment.initiate(bookingId, customerId, amount, currency,
             method, pspProvider, paymentUrl, idempotencyKey, 15);
@@ -58,33 +59,44 @@ public class PaymentApplicationService {
         return payment;
     }
 
-    /** Callback from PSP: confirm payment completed. */
-    public Payment confirmPayment(UUID paymentId, String pspTransactionId) {
-        Payment payment = paymentRepo.findById(paymentId)
-            .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + paymentId));
-        payment.complete(pspTransactionId);
-        paymentRepo.save(payment);
+    /**
+     * Apply a verified PSP callback. Redelivery of the outcome already recorded is a no-op;
+     * an outcome that contradicts a final state is a conflict.
+     */
+    public Payment handleWebhook(PspWebhook hook) {
+        Payment payment = paymentRepo.findById(hook.paymentId())
+            .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + hook.paymentId()));
+        if (hook.amount() != payment.getAmount())
+            throw new BusinessException("AMOUNT_MISMATCH",
+                "Webhook amount " + hook.amount() + " does not match payment amount " + payment.getAmount());
 
-        publisher.publishAll(List.of(new PaymentCompletedEvent(
-            UUID.randomUUID(), payment.getId(), payment.getBookingId(),
-            payment.getCustomerId(), payment.getAmount(), payment.getCurrency(),
-            payment.getMethod().name(), Instant.now()
-        )));
+        PaymentStatus target = hook.status() == PspWebhook.Outcome.SUCCESS ? PaymentStatus.COMPLETED : PaymentStatus.FAILED;
+        if (payment.getStatus() == target) {
+            log.info("Duplicate PSP webhook ignored: paymentId={} status={}", payment.getId(), target);
+            return payment;
+        }
+        if (payment.getStatus() != PaymentStatus.PENDING)
+            throw new PaymentStateConflictException(
+                "Payment " + payment.getId() + " is " + payment.getStatus() + ", cannot apply " + hook.status());
 
-        log.info("Payment completed: paymentId={} bookingId={}", paymentId, payment.getBookingId());
-        return payment;
-    }
-
-    /** Callback from PSP: payment failed. */
-    public Payment failPayment(UUID paymentId, String reason) {
-        Payment payment = paymentRepo.findById(paymentId)
-            .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + paymentId));
-        payment.fail(reason);
-        paymentRepo.save(payment);
-
-        publisher.publishAll(List.of(new PaymentFailedEvent(
-            UUID.randomUUID(), payment.getId(), payment.getBookingId(), reason, Instant.now()
-        )));
+        if (target == PaymentStatus.COMPLETED) {
+            payment.complete(hook.pspTransactionId());
+            paymentRepo.save(payment);
+            publisher.publishAll(List.of(new PaymentCompletedEvent(
+                UUID.randomUUID(), payment.getId(), payment.getBookingId(),
+                payment.getCustomerId(), payment.getAmount(), payment.getCurrency(),
+                payment.getMethod().name(), Instant.now()
+            )));
+            log.info("Payment completed: paymentId={} bookingId={}", payment.getId(), payment.getBookingId());
+        } else {
+            String reason = hook.reason() != null ? hook.reason() : "Payment failed";
+            payment.fail(reason);
+            paymentRepo.save(payment);
+            publisher.publishAll(List.of(new PaymentFailedEvent(
+                UUID.randomUUID(), payment.getId(), payment.getBookingId(), reason, Instant.now()
+            )));
+            log.info("Payment failed: paymentId={} reason={}", payment.getId(), reason);
+        }
         return payment;
     }
 
@@ -140,10 +152,5 @@ public class PaymentApplicationService {
     public Payment getById(UUID paymentId) {
         return paymentRepo.findById(paymentId)
             .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + paymentId));
-    }
-
-    private String buildSimulatedPaymentUrl(UUID bookingId, long amount, String returnUrl) {
-        return "https://sandbox.vnpay.vn/paymentv2/vpcpay.html?bookingId=" + bookingId
-            + "&amount=" + amount + "&returnUrl=" + returnUrl;
     }
 }
