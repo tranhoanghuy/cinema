@@ -5,6 +5,8 @@ import com.cinetix.booking.domain.model.valueobject.CustomerId;
 import com.cinetix.booking.domain.model.valueobject.PaymentId;
 import com.cinetix.booking.domain.port.outbound.PaymentPort;
 import com.cinetix.common.domain.valueobject.Money;
+import com.cinetix.grpc.payment.v1.CancelPaymentRequest;
+import com.cinetix.grpc.payment.v1.CancelPaymentResponse;
 import com.cinetix.grpc.payment.v1.InitiatePaymentRequest;
 import com.cinetix.grpc.payment.v1.InitiatePaymentResponse;
 import com.cinetix.grpc.payment.v1.InitiatePaymentSuccess;
@@ -72,6 +74,20 @@ public class PaymentGrpcAdapter implements PaymentPort {
         log.error("initiatePayment circuit breaker fallback: {}", ex.getMessage());
         return PaymentPort.PaymentResult.failure("PAYMENT_SERVICE_UNAVAILABLE",
                 "Payment service unavailable");
+    }
+
+    @Override
+    public void cancelPayment(PaymentId paymentId, BookingId bookingId, String reason) {
+        CancelPaymentResponse response = stub
+                .withDeadlineAfter(DEADLINE_MS, TimeUnit.MILLISECONDS)
+                .cancelPayment(CancelPaymentRequest.newBuilder()
+                        .setPaymentId(paymentId.toString())
+                        .setReason(reason)
+                        .build());
+        if (!response.getSuccess()) {
+            throw new IllegalStateException("Cancel rejected for payment " + paymentId + " of booking " + bookingId
+                    + ": " + response.getError().getCode() + " - " + response.getError().getMessage());
+        }
     }
 
     @Override

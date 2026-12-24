@@ -59,7 +59,7 @@
 - [ ] **D2.** **CQRS thật:** projector consume booking events và cập nhật `booking_read_model`; `GET /bookings/my` đọc từ read model.
 - [ ] **D3.** Saga recovery: job quét `saga_states` bị kẹt quá N phút, retry hoặc compensate. Expiry job quét cả `SEATS_HELD`/`VOUCHER_APPLIED` (B-18).
 - [ ] **D4.** Bỏ việc gọi gRPC trong DB transaction: tách thành các transaction nhỏ theo từng bước, mỗi bước lưu saga state (B-19).
-- [ ] **D5.** Sửa thứ tự aspect Retry / Circuit Breaker (B-20). `PaymentRefundedEvent` (B-21). Cancel payment khi user hủy (B-22).
+- [ ] **D5.** Sửa thứ tự aspect Retry / Circuit Breaker (B-20). `PaymentRefundedEvent` (B-21). Cancel payment khi user hủy (B-22, *xong 2026-12-24 trên `fix/b22-cancel-payment`*).
 - [ ] **D6.** Promotion: `@Version`, guard trạng thái, endpoint `POST /promotions/validate` cho FE (B-23, F-02).
 - [ ] **D7.** `GlobalExceptionHandler` dạng auto-config; DTO cho cinema/chat/movie (B-25, B-26).
 - [ ] **D8.** Movie: `@Cacheable`/`@CacheEvict`; search dùng full-text `to_tsvector` (khớp với index đã tạo).

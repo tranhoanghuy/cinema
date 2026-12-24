@@ -363,6 +363,51 @@ class BookingSagaOrchestratorTest {
     }
 
     @Test
+    void onCustomerCancel_closesThePaymentSession_thenCompensates() {
+        // B-22: the payment stayed PENDING, so the customer could still pay for a cancelled booking.
+        BookingId bookingId = saga.start(commandWithVoucher());
+
+        saga.onCustomerCancel(bookingId.value());
+
+        verify(paymentPort).cancelPayment(eq(PaymentId.of(PAYMENT_ID)), eq(bookingId), anyString());
+        verify(showtimePort).releaseSeats(any(), any(), eq(bookingId), anyString());
+        verify(promotionPort).voidVoucher(eq(VoucherCode.of("SUMMER50")), eq(bookingId));
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.CANCELLED);
+    }
+
+    @Test
+    void onCustomerCancel_stillCancels_whenThePaymentCannotBeClosed() {
+        // If the payment completed meanwhile, or payment-service is down, the late-payment refund covers it.
+        BookingId bookingId = saga.start(command(SEAT_PRICE, null));
+        doThrow(new IllegalStateException("PAYMENT_ALREADY_COMPLETED"))
+            .when(paymentPort).cancelPayment(any(), any(), anyString());
+
+        saga.onCustomerCancel(bookingId.value());
+
+        verify(showtimePort).releaseSeats(any(), any(), eq(bookingId), anyString());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.CANCELLED);
+    }
+
+    @Test
+    void onPaymentTimeout_closesThePaymentSession() {
+        BookingId bookingId = saga.start(command(SEAT_PRICE, null));
+
+        saga.onPaymentTimeout(bookingId.value());
+
+        verify(paymentPort).cancelPayment(eq(PaymentId.of(PAYMENT_ID)), eq(bookingId), anyString());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.CANCELLED);
+    }
+
+    @Test
+    void onPaymentFailed_fromPaymentService_doesNotCancelThePaymentAgain() {
+        BookingId bookingId = saga.start(command(SEAT_PRICE, null));
+
+        saga.onPaymentFailed(bookingId.value(), "card declined");
+
+        verify(paymentPort, never()).cancelPayment(any(), any(), anyString());
+    }
+
+    @Test
     void onPaymentFailed_withoutVoucher_doesNotVoid() {
         BookingId bookingId = saga.start(command(SEAT_PRICE, null));
 
