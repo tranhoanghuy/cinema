@@ -1,0 +1,50 @@
+# G1: outbox that does not lose events
+
+Fixes B-41 (relay gave up after 5 attempts, about 15 seconds of broker downtime) and B-42 (a send that did not throw was treated as delivered).
+
+## Failure classes
+
+| What happened | Outcome |
+|---|---|
+| Broker acked the publish | PROCESSED |
+| Broker returned it as unroutable (`mandatory`) | PROCESSED, WARN log. Some event types have no subscriber yet (for example `booking.events.initiated.v1`); retrying would only clog the outbox. |
+| Send threw (connection refused, channel closed, ...) | retry |
+| Broker nacked | retry |
+| No confirm within `confirm-timeout-ms` (default 5 s) | retry |
+| Payload could not be serialized | FAILED at once; retrying cannot help |
+
+Retries never stop. The delay doubles from `base-backoff-ms` up to `max-backoff-ms` (60 s). From `alert-after-retries` (default 10) onward each failure logs at ERROR so it can be alerted on. `max-retries` is removed.
+
+## Publisher confirms
+
+- The relay sends the whole batch, each message with a `CorrelationData` carrying the event id. It then waits for each confirm against one shared deadline.
+- The library adds low-priority defaults `spring.rabbitmq.publisher-confirm-type=correlated`, `spring.rabbitmq.publisher-returns=true` and `spring.rabbitmq.template.mandatory=true` through an `EnvironmentPostProcessor`. Services need no config change but can override them.
+- If the template's connection factory does not have confirms enabled, the auto-configuration fails at startup. Without confirms every event would time out and nothing would ever be marked processed.
+
+## Metrics
+
+When Micrometer is present, the gauge `cinetix.outbox.events{status=pending|failed}` exposes the outbox backlog, for the E3 dashboard and alerts.
+
+## Delivery guarantee
+
+At-least-once: a crash between the broker ack and the commit of `markProcessed` republishes the event, and consumers already de-duplicate by message id (inbox tables).
+
+## Out of scope
+
+Requeueing events that were marked FAILED before this change:
+
+```sql
+UPDATE outbox_events SET status = 'PENDING', retry_after = NULL WHERE status = 'FAILED';
+```
+
+## Tests (unit, no broker)
+
+- ack gives PROCESSED; nack, timeout and send exception give a retry, and retry 50 is still not FAILED;
+- serialization failure gives FAILED;
+- a returned message gives PROCESSED;
+- one slow confirm does not hold up the rest of the batch beyond the deadline;
+- the environment defaults apply and can be overridden;
+- startup fails without confirms;
+- the gauges report the counts.
+
+Only a real RabbitMQ can show confirms end to end; that waits for Docker.

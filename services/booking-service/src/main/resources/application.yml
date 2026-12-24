@@ -113,7 +113,7 @@ cinetix:
   outbox:
     relay-interval-ms: 500
     batch-size: 100
-    max-retries: 5
+    alert-after-retries: 10
 
 spring.lifecycle:
   timeout-per-shutdown-phase: 30s

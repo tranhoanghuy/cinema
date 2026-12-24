@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.amqp.AmqpConnectException;
 import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.ReturnedMessage;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -31,12 +32,20 @@ import static org.mockito.Mockito.when;
 
 class OutboxEventPublisherTest {
 
-    /** Real RabbitTemplate (so the production converter is in play) that captures instead of sending. */
+    /** How the fake broker answers a publish. */
+    enum BrokerReply { ACK, NACK, SILENT, RETURN_THEN_ACK }
+
+    /**
+     * Real RabbitTemplate (so the production converter is in play) that captures instead of sending
+     * and answers publisher confirms the way the test asks.
+     */
     static class CapturingRabbitTemplate extends RabbitTemplate {
         final List<Message> sent = new ArrayList<>();
+        final List<CorrelationData> correlations = new ArrayList<>();
         String exchange;
         String routingKey;
         RuntimeException failWith;
+        BrokerReply reply = BrokerReply.ACK;
 
         @Override
         public void send(String exchange, String routingKey, Message message, CorrelationData correlationData) {
@@ -44,6 +53,16 @@ class OutboxEventPublisherTest {
             this.exchange = exchange;
             this.routingKey = routingKey;
             sent.add(message);
+            correlations.add(correlationData);
+            switch (reply) {
+                case ACK -> correlationData.getFuture().complete(new CorrelationData.Confirm(true, null));
+                case NACK -> correlationData.getFuture().complete(new CorrelationData.Confirm(false, "queue full"));
+                case RETURN_THEN_ACK -> {
+                    correlationData.setReturned(new ReturnedMessage(message, 312, "NO_ROUTE", exchange, routingKey));
+                    correlationData.getFuture().complete(new CorrelationData.Confirm(true, null));
+                }
+                case SILENT -> { /* no confirm ever arrives */ }
+            }
         }
     }
 
@@ -58,7 +77,7 @@ class OutboxEventPublisherTest {
     static final Instant NOW = Instant.parse("2026-12-19T10:00:00Z");
 
     final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
-    final OutboxProperties props = new OutboxProperties("cinetix.events", 100, 5, 1_000, 60_000);
+    final OutboxProperties props = new OutboxProperties("cinetix.events", 100, 10, 1_000, 60_000, 50);
     OutboxJpaRepository repo;
     CapturingRabbitTemplate rabbit;
     OutboxEventPublisher publisher;
@@ -120,15 +139,91 @@ class OutboxEventPublisherTest {
     }
 
     @Test
-    void relay_onFinalAttempt_marksEventFailed() {
-        OutboxEvent event = pending(4);
+    void relay_neverGivesUpOnBrokerOutage() {
+        // B-41: a long outage used to turn PENDING into FAILED after 5 attempts, losing the event.
+        OutboxEvent event = pending(50);
         when(repo.findPendingBatch(anyInt())).thenReturn(List.of(event));
         rabbit.failWith = new AmqpConnectException(new ConnectException("broker down"));
 
         publisher.relay();
 
-        verify(repo).markFailed(eq(event.getId()), any());
+        verify(repo).scheduleRetry(eq(event.getId()), any(), eq(NOW.plusMillis(60_000)));
+        verify(repo, never()).markFailed(any(), any());
+    }
+
+    @Test
+    void relay_brokerNack_isRetried_notProcessed() {
+        // B-42: only a broker ack counts as delivered.
+        OutboxEvent event = pending(0);
+        when(repo.findPendingBatch(anyInt())).thenReturn(List.of(event));
+        rabbit.reply = BrokerReply.NACK;
+
+        publisher.relay();
+
+        verify(repo).scheduleRetry(eq(event.getId()), any(), eq(NOW.plusMillis(1_000)));
+        verify(repo, never()).markProcessed(any(), any());
+    }
+
+    @Test
+    void relay_noConfirmBeforeDeadline_isRetried_notProcessed() {
+        OutboxEvent event = pending(0);
+        when(repo.findPendingBatch(anyInt())).thenReturn(List.of(event));
+        rabbit.reply = BrokerReply.SILENT;
+
+        publisher.relay();
+
+        verify(repo).scheduleRetry(eq(event.getId()), any(), any());
+        verify(repo, never()).markProcessed(any(), any());
+    }
+
+    @Test
+    void relay_waitsForTheWholeBatchAgainstOneDeadline() {
+        List<OutboxEvent> batch = List.of(pending(0), pending(0), pending(0), pending(0));
+        when(repo.findPendingBatch(anyInt())).thenReturn(batch);
+        rabbit.reply = BrokerReply.SILENT;
+
+        long start = System.nanoTime();
+        publisher.relay();
+        long tookMs = (System.nanoTime() - start) / 1_000_000;
+
+        // One 50 ms deadline for the batch, not 50 ms per event.
+        assertThat(tookMs).isLessThan(180);
+        batch.forEach(e -> verify(repo).scheduleRetry(eq(e.getId()), any(), any()));
+    }
+
+    @Test
+    void relay_correlatesEachPublishWithItsEventId() {
+        OutboxEvent event = pending(0);
+        when(repo.findPendingBatch(anyInt())).thenReturn(List.of(event));
+
+        publisher.relay();
+
+        assertThat(rabbit.correlations).singleElement()
+            .satisfies(cd -> assertThat(cd.getId()).isEqualTo(event.getId().toString()));
+    }
+
+    @Test
+    void relay_unroutableEvent_isProcessed_notRetriedForever() {
+        OutboxEvent event = pending(0);
+        when(repo.findPendingBatch(anyInt())).thenReturn(List.of(event));
+        rabbit.reply = BrokerReply.RETURN_THEN_ACK;
+
+        publisher.relay();
+
+        verify(repo).markProcessed(event.getId(), NOW);
         verify(repo, never()).scheduleRetry(any(), any(), any());
+    }
+
+    @Test
+    void relay_unserializablePayload_isFailedAtOnce() {
+        OutboxEvent bad = pending(0, "sample.events.created.v1", objectMapper.getNodeFactory().pojoNode(new Object()));
+        OutboxEvent good = pending(0);
+        when(repo.findPendingBatch(anyInt())).thenReturn(List.of(bad, good));
+
+        publisher.relay();
+
+        verify(repo).markFailed(eq(bad.getId()), any());
+        verify(repo).markProcessed(good.getId(), NOW);
     }
 
     @Test

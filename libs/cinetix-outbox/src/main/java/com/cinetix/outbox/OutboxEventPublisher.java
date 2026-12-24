@@ -9,6 +9,7 @@ import org.slf4j.MDC;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.annotation.Propagation;
@@ -17,8 +18,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Slf4j
 public class OutboxEventPublisher {
@@ -52,16 +57,63 @@ public class OutboxEventPublisher {
         }
     }
 
+    /**
+     * Publishes due events with publisher confirms. The whole batch is sent first, then each confirm is
+     * awaited against one shared deadline. Only a broker ack marks an event processed (B-42); every broker
+     * failure is retried forever (B-41). An event whose payload cannot be serialized is failed at once.
+     * A crash between the ack and this commit republishes the event: consumers de-duplicate by message id.
+     */
     @Scheduled(fixedDelayString = "${cinetix.outbox.relay-interval-ms:500}")
     @Transactional
     public void relay() {
+        List<InFlight> inFlight = new ArrayList<>();
         for (OutboxEvent event : outboxRepo.findPendingBatch(props.batchSize())) {
+            Message message;
             try {
-                rabbitTemplate.send(props.exchange(), event.getEventType(), toMessage(event));
-                outboxRepo.markProcessed(event.getId(), clock.instant());
-            } catch (Exception e) {
-                handleFailure(event, e);
+                message = toMessage(event);
+            } catch (JsonProcessingException e) {
+                log.error("Outbox event {} has an unserializable payload, marking FAILED: {}", event.getId(), e.getMessage());
+                outboxRepo.markFailed(event.getId(), "unserializable payload: " + e.getMessage());
+                continue;
             }
+            CorrelationData correlation = new CorrelationData(event.getId().toString());
+            try {
+                rabbitTemplate.send(props.exchange(), event.getEventType(), message, correlation);
+                inFlight.add(new InFlight(event, correlation));
+            } catch (Exception e) {
+                scheduleRetry(event, "send failed: " + e.getMessage());
+            }
+        }
+
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(props.confirmTimeoutMs());
+        for (InFlight f : inFlight) {
+            awaitConfirm(f, deadline);
+        }
+    }
+
+    private void awaitConfirm(InFlight f, long deadlineNanos) {
+        OutboxEvent event = f.event();
+        try {
+            long remaining = Math.max(0, deadlineNanos - System.nanoTime());
+            CorrelationData.Confirm confirm = f.correlation().getFuture().get(remaining, TimeUnit.NANOSECONDS);
+            if (!confirm.isAck()) {
+                scheduleRetry(event, "broker nack: " + confirm.getReason());
+                return;
+            }
+            if (f.correlation().getReturned() != null) {
+                // No queue is bound for this routing key (yet). Not a delivery failure of the outbox:
+                // retrying would keep the event stuck forever, so record it and move on.
+                log.warn("Outbox event {} ({}) was unroutable: {}", event.getId(), event.getEventType(),
+                    f.correlation().getReturned().getReplyText());
+            }
+            outboxRepo.markProcessed(event.getId(), clock.instant());
+        } catch (TimeoutException e) {
+            scheduleRetry(event, "no publisher confirm within " + props.confirmTimeoutMs() + " ms");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            scheduleRetry(event, "interrupted while waiting for publisher confirm");
+        } catch (ExecutionException e) {
+            scheduleRetry(event, "publisher confirm failed: " + e.getCause());
         }
     }
 
@@ -69,19 +121,21 @@ public class OutboxEventPublisher {
         return Math.min(maxMs, baseMs * (1L << Math.min(retryCount, 30)));
     }
 
-    private void handleFailure(OutboxEvent event, Exception e) {
+    private void scheduleRetry(OutboxEvent event, String reason) {
         int attempt = event.getRetryCount() + 1;
-        if (attempt >= props.maxRetries()) {
-            log.error("Outbox event {} failed on attempt {}, giving up: {}", event.getId(), attempt, e.getMessage());
-            outboxRepo.markFailed(event.getId(), e.getMessage());
-            return;
-        }
         Instant retryAfter = clock.instant()
             .plusMillis(backoffMillis(event.getRetryCount(), props.baseBackoffMs(), props.maxBackoffMs()));
-        log.warn("Outbox event {} failed on attempt {}, retrying after {}: {}",
-            event.getId(), attempt, retryAfter, e.getMessage());
-        outboxRepo.scheduleRetry(event.getId(), e.getMessage(), retryAfter);
+        if (attempt >= props.alertAfterRetries()) {
+            log.error("Outbox event {} still undelivered after {} attempts, retrying after {}: {}",
+                event.getId(), attempt, retryAfter, reason);
+        } else {
+            log.warn("Outbox event {} failed on attempt {}, retrying after {}: {}",
+                event.getId(), attempt, retryAfter, reason);
+        }
+        outboxRepo.scheduleRetry(event.getId(), reason, retryAfter);
     }
+
+    private record InFlight(OutboxEvent event, CorrelationData correlation) {}
 
     // Raw JSON bytes: the payload is already JSON and must bypass the template's Jackson converter (B-01).
     private Message toMessage(OutboxEvent event) throws JsonProcessingException {

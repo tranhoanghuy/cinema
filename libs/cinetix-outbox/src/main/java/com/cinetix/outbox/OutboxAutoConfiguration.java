@@ -1,6 +1,8 @@
 package com.cinetix.outbox;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -30,8 +32,20 @@ public class OutboxAutoConfiguration {
                                                      RabbitTemplate rabbitTemplate,
                                                      ObjectMapper objectMapper,
                                                      OutboxProperties props,
-                                                     ObjectProvider<Clock> clock) {
+                                                     ObjectProvider<Clock> clock,
+                                                     ObjectProvider<MeterRegistry> meterRegistry) {
+        requirePublisherConfirms(rabbitTemplate);
+        meterRegistry.ifAvailable(registry -> OutboxMetrics.register(registry, outboxRepo));
         return new OutboxEventPublisher(outboxRepo, rabbitTemplate, objectMapper, props,
             clock.getIfAvailable(Clock::systemUTC));
+    }
+
+    /** Without confirms no publish is ever acked, so every event would be retried forever. Fail fast instead. */
+    static void requirePublisherConfirms(RabbitTemplate rabbitTemplate) {
+        ConnectionFactory cf = rabbitTemplate.getConnectionFactory();
+        if (cf == null || !cf.isPublisherConfirms()) {
+            throw new IllegalStateException("cinetix-outbox needs publisher confirms: set "
+                + "spring.rabbitmq.publisher-confirm-type=correlated (the library default) and do not override it");
+        }
     }
 }

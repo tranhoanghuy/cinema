@@ -11,6 +11,8 @@ import java.util.UUID;
 
 public interface OutboxJpaRepository extends JpaRepository<OutboxEvent, UUID> {
 
+    long countByStatus(OutboxStatus status);
+
     /**
      * Claims a batch of due events. Rows stay locked until the caller's transaction ends;
      * concurrent relays skip them instead of publishing the same events twice.
