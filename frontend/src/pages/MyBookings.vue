@@ -94,6 +94,7 @@ import Modal          from '@/components/common/Modal.vue'
 import Spinner        from '@/components/common/Spinner.vue'
 import { useToast }   from '@/composables/useToast'
 import type { Booking, BookingStatus, PagedResponse } from '@/types'
+import { inProgress } from '@/domain/bookingStatus'
 
 const toast = useToast()
 
@@ -109,7 +110,7 @@ const cancelTarget    = ref<Booking | null>(null)
 const tabs: { label: string; value: BookingStatus | '' }[] = [
   { label: 'Tất cả',         value: '' },
   { label: 'Đã xác nhận',    value: 'CONFIRMED' },
-  { label: 'Chờ thanh toán', value: 'PENDING_PAYMENT' },
+  { label: 'Chờ thanh toán', value: 'PAYMENT_PENDING' },
   { label: 'Đã hủy',         value: 'CANCELLED' }
 ]
 
@@ -154,25 +155,24 @@ async function doCancel(): Promise<void> {
   }
 }
 
-function canCancel(status: string): boolean {
-  return ['PENDING_PAYMENT', 'PROCESSING'].includes(status)
+function canCancel(status: BookingStatus): boolean {
+  return inProgress(status)
 }
 
 function statusLabel(s: string): string {
   return ({
-    CONFIRMED: 'Đã xác nhận', PENDING_PAYMENT: 'Chờ thanh toán',
-    PROCESSING: 'Đang xử lý', CANCELLED: 'Đã hủy', FAILED: 'Thất bại'
-  } as Record<string, string>)[s] ?? s
+    CONFIRMED: 'Đã xác nhận', PAYMENT_PENDING: 'Chờ thanh toán', CONFIRMING: 'Đang xác nhận',
+    COMPENSATING: 'Đang hoàn tác', CANCELLED: 'Đã hủy', FAILED: 'Thất bại'
+  } as Record<string, string>)[s] ?? 'Đang xử lý'
 }
 
 function statusBadge(s: string): string {
   return ({
     CONFIRMED:       'bg-green-900 text-green-300',
-    PENDING_PAYMENT: 'bg-yellow-900 text-yellow-400',
-    PROCESSING:      'bg-blue-900 text-blue-300',
+    PAYMENT_PENDING: 'bg-yellow-900 text-yellow-400',
     CANCELLED:       'bg-gray-700 text-gray-400',
     FAILED:          'bg-red-900 text-red-400'
-  } as Record<string, string>)[s] ?? 'bg-gray-700 text-gray-400'
+  } as Record<string, string>)[s] ?? 'bg-blue-900 text-blue-300'
 }
 
 function formatPrice(p: number): string {

@@ -50,16 +50,19 @@
       </div>
 
       <!-- Payment redirect info -->
-      <div v-if="booking.paymentUrl" class="card p-4 space-y-3">
+      <div v-if="booking.paymentUrl && awaitingPayment(booking.status)" class="card p-4 space-y-3">
         <p class="text-sm text-gray-400">Nhấn nút bên dưới để thanh toán</p>
-        <a :href="booking.paymentUrl" target="_blank" rel="noopener"
-           class="btn-primary w-full">
+        <!-- An in-app path (the mock PSP) stays in this tab so it can return here; a real PSP opens in a new one. -->
+        <RouterLink v-if="booking.paymentUrl.startsWith('/')" :to="booking.paymentUrl" class="btn-primary w-full">
+          Thanh toán ngay →
+        </RouterLink>
+        <a v-else :href="booking.paymentUrl" target="_blank" rel="noopener" class="btn-primary w-full">
           Thanh toán ngay →
         </a>
       </div>
 
       <!-- Waiting message for pending without URL -->
-      <div v-else-if="booking.status === 'PENDING_PAYMENT'" class="text-sm text-yellow-400">
+      <div v-else-if="inProgress(booking.status)" class="text-sm text-yellow-400">
         ⏳ Đang chờ xác nhận thanh toán...
       </div>
 
@@ -83,6 +86,7 @@ import { bookingApi } from '@/api/bookings'
 import { useCountdown } from '@/composables/useCountdown'
 import Spinner from '@/components/common/Spinner.vue'
 import type { Booking, BookingStatus } from '@/types'
+import { awaitingPayment, inProgress } from '@/domain/bookingStatus'
 
 const route   = useRoute()
 const booking = ref<Booking | null>(null)
@@ -94,11 +98,11 @@ const holdExpired   = ref(false)
 
 const showCountdown = computed(() =>
   !holdCountdown.isExpired.value &&
-  (booking.value?.status === 'PENDING_PAYMENT' || booking.value?.status === 'PROCESSING')
+  !!booking.value && inProgress(booking.value.status)
 )
 
 watch(() => holdCountdown.isExpired.value, expired => {
-  if (expired && booking.value?.status === 'PENDING_PAYMENT') holdExpired.value = true
+  if (expired && booking.value && awaitingPayment(booking.value.status)) holdExpired.value = true
 })
 
 onMounted(async () => {
@@ -106,7 +110,7 @@ onMounted(async () => {
   if (booking.value?.expiresAt) holdCountdown.start()
 
   pollTimer = setInterval(async () => {
-    if (booking.value?.status === 'PENDING_PAYMENT' || booking.value?.status === 'PROCESSING') {
+    if (booking.value && inProgress(booking.value.status)) {
       await loadBooking()
     } else {
       if (pollTimer) clearInterval(pollTimer)
@@ -126,10 +130,16 @@ async function loadBooking(): Promise<void> {
 
 type StatusInfo = { icon: string; color: string; title: string; desc: string; textColor: string }
 
+const PROCESSING: StatusInfo = { icon: '⏳', color: 'bg-yellow-900/40', title: 'Đang xử lý...',        desc: 'Hệ thống đang xử lý đặt vé của bạn...',                     textColor: 'text-yellow-400' }
+
 const statusMap: Record<BookingStatus, StatusInfo> = {
   CONFIRMED:       { icon: '✅', color: 'bg-green-900/40',  title: 'Đặt vé thành công!',  desc: 'Vé của bạn đã được xác nhận. Kiểm tra E-Ticket bên dưới.', textColor: 'text-green-400' },
-  PENDING_PAYMENT: { icon: '⏳', color: 'bg-yellow-900/40', title: 'Đang chờ thanh toán', desc: 'Hoàn tất thanh toán trước khi ghế được giải phóng.',         textColor: 'text-yellow-400' },
-  PROCESSING:      { icon: '⏳', color: 'bg-yellow-900/40', title: 'Đang xử lý...',        desc: 'Hệ thống đang xử lý đặt vé của bạn...',                     textColor: 'text-yellow-400' },
+  PAYMENT_PENDING: { icon: '⏳', color: 'bg-yellow-900/40', title: 'Đang chờ thanh toán', desc: 'Hoàn tất thanh toán trước khi ghế được giải phóng.',         textColor: 'text-yellow-400' },
+  INITIATED:       PROCESSING,
+  SEATS_HELD:      PROCESSING,
+  VOUCHER_APPLIED: PROCESSING,
+  CONFIRMING:      { icon: '⏳', color: 'bg-yellow-900/40', title: 'Đang xác nhận vé...', desc: 'Đã nhận thanh toán, đang xác nhận ghế của bạn.',             textColor: 'text-yellow-400' },
+  COMPENSATING:    { icon: '↩️', color: 'bg-red-900/40',    title: 'Đang hoàn tác...',    desc: 'Đặt vé không thành công, đang giải phóng ghế và hoàn tiền.', textColor: 'text-red-400' },
   CANCELLED:       { icon: '❌', color: 'bg-red-900/40',    title: 'Đặt vé đã hủy',       desc: 'Đặt vé đã bị hủy. Ghế đã được giải phóng.',                 textColor: 'text-red-400' },
   FAILED:          { icon: '❌', color: 'bg-red-900/40',    title: 'Đặt vé thất bại',     desc: 'Đã có lỗi xảy ra. Vui lòng thử lại.',                       textColor: 'text-red-400' }
 }

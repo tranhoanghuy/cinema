@@ -36,6 +36,12 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true }
       },
       {
+        path: 'mock-psp/booking/:bookingId',
+        name: 'MockPsp',
+        component: () => import('@/pages/MockPsp.vue'),
+        meta: { requiresAuth: true }
+      },
+      {
         path: 'my/bookings',
         name: 'MyBookings',
         component: () => import('@/pages/MyBookings.vue'),

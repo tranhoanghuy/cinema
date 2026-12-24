@@ -42,7 +42,8 @@ export interface SeatStatus {
   unitPrice: number
 }
 
-export type BookingStatus = 'CONFIRMED' | 'PENDING_PAYMENT' | 'PROCESSING' | 'CANCELLED' | 'FAILED'
+export type { BookingStatus } from '@/domain/bookingStatus'
+import type { BookingStatus } from '@/domain/bookingStatus'
 
 export interface Booking {
   bookingId: string
