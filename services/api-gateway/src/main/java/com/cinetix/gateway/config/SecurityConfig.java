@@ -9,8 +9,8 @@ import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 
 /**
- * Edge authentication: anonymous callers may browse the catalog and open the SockJS endpoints;
- * every other request needs a valid Keycloak JWT. Role and ownership checks stay in each service.
+ * Edge authentication: anonymous callers may browse the catalog and open the SockJS endpoints, and the PSP
+ * may post its webhook (payment-service checks the HMAC signature); every other request needs a valid Keycloak JWT. Role and ownership checks stay in each service.
  */
 @Configuration
 @EnableWebFluxSecurity
@@ -33,6 +33,7 @@ public class SecurityConfig {
                 .pathMatchers("/actuator/health/**").permitAll()
                 .pathMatchers(HttpMethod.GET, PUBLIC_CATALOG_READS).permitAll()
                 .pathMatchers("/ws/**").permitAll()
+                .pathMatchers(HttpMethod.POST, "/api/v1/payments/webhook").permitAll()
                 .anyExchange().authenticated())
             .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
             .build();
