@@ -49,7 +49,7 @@
 - [x] **C1.** Gateway: `oauth2ResourceServer().jwt()`, chỉ cho public các route catalog (B-11).
 - [x] **C2.** `cinetix-security`: bỏ "mọi GET public"; cho phép mỗi service tự khai báo danh sách public path. Converter đọc role từ `realm_access.roles` (B-12, B-13).
 - [x] **C3.** Ownership check (booking, ticket, payment, user); `validate` ticket yêu cầu role `STAFF` (B-14, B-15). Lưu ý: role STAFF cần được tạo trong Keycloak (C5). Chưa kiểm tra `iss`/`aud` của JWT; chưa xác thực STOMP cho chat. *Chưa chạy thử với Keycloak thật.*
-- [ ] **C4.** Webhook payment: chữ ký HMAC (B-10). Thêm trang **mock PSP** ở FE để demo trọn luồng.
+- [x] **C4.** Webhook payment: chữ ký HMAC (B-10). Thêm trang **mock PSP** ở FE để demo trọn luồng. Kèm theo: `Payment.fail()` có guard (nửa B-21); FE dùng đúng tên trạng thái booking của BE (`PAYMENT_PENDING`...). *Chưa chạy thử end-to-end trên Docker.*
 - [ ] **C5.** Export Keycloak realm (`cinetix-realm.json`), dùng `--import-realm` trong compose; tạo sẵn user demo và admin (B-38).
 - [ ] **C6.** Chuyển secret sang `.env` (không commit) và `.env.example` (B-37, F-13).
 
