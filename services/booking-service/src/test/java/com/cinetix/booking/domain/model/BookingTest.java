@@ -9,6 +9,7 @@ import com.cinetix.booking.domain.model.valueobject.PaymentId;
 import com.cinetix.booking.domain.model.valueobject.SeatId;
 import com.cinetix.booking.domain.model.valueobject.SeatSelection;
 import com.cinetix.booking.domain.model.valueobject.ShowtimeId;
+import com.cinetix.booking.domain.model.valueobject.ShowtimeSnapshot;
 import com.cinetix.booking.domain.model.valueobject.VoucherCode;
 import com.cinetix.common.domain.DomainEvent;
 import com.cinetix.common.domain.valueobject.Money;
@@ -38,6 +39,8 @@ class BookingTest {
     private static final long CLIENT_PRICE = 90_000;
     private static final long SERVER_PRICE = 100_000;
     private static final String SEAT_ID = UUID.randomUUID().toString();
+    private static final ShowtimeSnapshot SNAPSHOT = new ShowtimeSnapshot(UUID.randomUUID(), "Dune",
+        UUID.randomUUID(), "CGV Vincom", "Screen 3", Instant.parse("2026-12-20T12:30:00Z"));
 
     // ── Factory ──────────────────────────────────────────────────────────────
 
@@ -91,6 +94,32 @@ class BookingTest {
         assertThat(booking.getStatus().isTerminal()).isTrue();
         List<DomainEvent> events = booking.pullDomainEvents();
         assertThat(events.get(events.size() - 1)).isInstanceOf(BookingConfirmedEvent.class);
+    }
+
+    @Test
+    void confirmedEvent_carriesShowtimeSnapshotAndSeats() {
+        Booking booking = paymentPending(false);
+        booking.startConfirming(NOW);
+        booking.confirm(NOW);
+
+        BookingConfirmedEvent e = (BookingConfirmedEvent) booking.pullDomainEvents().stream()
+            .filter(BookingConfirmedEvent.class::isInstance).findFirst().orElseThrow();
+        assertThat(e.movieTitle()).isEqualTo("Dune");
+        assertThat(e.cinemaName()).isEqualTo("CGV Vincom");
+        assertThat(e.screenName()).isEqualTo("Screen 3");
+        assertThat(e.showtimeStart()).isEqualTo(SNAPSHOT.startTime());
+        assertThat(e.seats()).singleElement().satisfies(s -> {
+            assertThat(s.seatCode()).isEqualTo("A1");
+            assertThat(s.price().toLong()).isEqualTo(SERVER_PRICE);
+        });
+    }
+
+    @Test
+    void markSeatsHeld_takesSeatCodeFromServer() {
+        Booking booking = initiate(List.of(SeatSelection.of(SEAT_ID, "Z99", "STANDARD", 1)), 0);
+        booking.markSeatsHeld(Map.of(SeatId.of(SEAT_ID), Money.ofVnd(SERVER_PRICE)),
+            Map.of(SeatId.of(SEAT_ID), "C4"), NOW);
+        assertThat(booking.getItems().get(0).getSeatCode()).isEqualTo("C4");
     }
 
     @Test
@@ -265,7 +294,7 @@ class BookingTest {
 
     private static Booking initiate(List<SeatSelection> seats, long comboTotal) {
         return Booking.initiate(CustomerId.of(UUID.randomUUID()), ShowtimeId.of(UUID.randomUUID()),
-            UUID.randomUUID(), UUID.randomUUID(), seats.isEmpty() ? Collections.emptyList() : seats,
+            SNAPSHOT, seats.isEmpty() ? Collections.emptyList() : seats,
             "VNPAY", comboTotal, CLOCK);
     }
 

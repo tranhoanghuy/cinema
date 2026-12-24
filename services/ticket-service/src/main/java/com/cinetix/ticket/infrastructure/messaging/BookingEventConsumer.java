@@ -68,24 +68,48 @@ public class BookingEventConsumer {
         }
     }
 
+    /**
+     * Issues one ticket per seat from the event's own data (event-carried state, B-17). Events published
+     * before booking carried the showtime snapshot fall back to the old placeholders.
+     */
     private void handleBookingConfirmed(JsonNode node) {
         UUID bookingId  = UUID.fromString(node.path("aggregateId").path("value").asText());
         UUID customerId = UUID.fromString(node.path("customerId").path("value").asText());
         UUID showtimeId = UUID.fromString(node.path("showtimeId").path("value").asText());
-        Instant start   = Instant.now(); // Will be enriched in real implementation via showtime query
-        long amount = node.path("finalAmount").path("amount").asLong(0);
+        String movie    = textOr(node, "movieTitle", "Movie");
+        String cinema   = textOr(node, "cinemaName", "Cinema");
+        String screen   = textOr(node, "screenName", "Screen");
+        Instant start   = instantOr(node.path("showtimeStart"), Instant.now());
 
-        JsonNode seatIds = node.path("seatIds");
         List<TicketApplicationService.TicketIssueCommand> commands = new ArrayList<>();
-        seatIds.forEach(seatNode -> {
-            UUID seatId = UUID.fromString(seatNode.path("value").asText());
-            commands.add(new TicketApplicationService.TicketIssueCommand(
-                bookingId, customerId, seatId, "N/A",
-                showtimeId, "Movie", "Cinema", "Screen",
-                start, amount / Math.max(1, seatIds.size())
-            ));
-        });
+        JsonNode seats = node.path("seats");
+        if (seats.isArray() && !seats.isEmpty()) {
+            seats.forEach(seat -> commands.add(new TicketApplicationService.TicketIssueCommand(
+                bookingId, customerId, UUID.fromString(seat.path("seatId").path("value").asText()),
+                textOr(seat, "seatCode", "N/A"), showtimeId, movie, cinema, screen, start,
+                seat.path("price").path("amount").asLong(0))));
+        } else {
+            JsonNode seatIds = node.path("seatIds");
+            long amount = node.path("finalAmount").path("amount").asLong(0);
+            seatIds.forEach(seatNode -> commands.add(new TicketApplicationService.TicketIssueCommand(
+                bookingId, customerId, UUID.fromString(seatNode.path("value").asText()), "N/A",
+                showtimeId, movie, cinema, screen, start, amount / Math.max(1, seatIds.size()))));
+        }
 
         if (!commands.isEmpty()) appService.issueTickets(commands);
+    }
+
+    /** ISO-8601 text (Spring Boot's default) or epoch seconds (Jackson's default when timestamps are on). */
+    private static Instant instantOr(JsonNode v, Instant fallback) {
+        if (v.isNumber()) {
+            java.math.BigDecimal secs = v.decimalValue();
+            return Instant.ofEpochSecond(secs.longValue(), secs.remainder(java.math.BigDecimal.ONE).movePointRight(9).longValue());
+        }
+        return v.isTextual() && !v.asText().isBlank() ? Instant.parse(v.asText()) : fallback;
+    }
+
+    private static String textOr(JsonNode node, String field, String fallback) {
+        String v = node.path(field).asText(null);
+        return v == null || v.isBlank() ? fallback : v;
     }
 }

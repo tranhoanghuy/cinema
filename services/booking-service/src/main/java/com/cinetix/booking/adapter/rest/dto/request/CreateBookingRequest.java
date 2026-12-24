@@ -5,9 +5,8 @@ import java.util.List;
 import java.util.UUID;
 
 public record CreateBookingRequest(
+    // cinema and movie are taken from showtime-service, not from the client.
     @NotNull UUID showtimeId,
-    @NotNull UUID cinemaId,
-    @NotNull UUID movieId,
     @NotEmpty @Size(min = 1, max = 8) List<SeatRequest> seats,
     @NotBlank String paymentMethod,
     String voucherCode,

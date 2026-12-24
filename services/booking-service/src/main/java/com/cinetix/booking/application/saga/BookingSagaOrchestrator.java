@@ -47,12 +47,15 @@ public class BookingSagaOrchestrator {
         // Step 0: price combos from the catalog before anything is created (A7 / B-06).
         long comboTotal = priceCombos(cmd.combos());
 
+        // Step 0b: snapshot the showtime (movie, cinema, screen, start). It is the source for booking
+        // history, tickets and notifications, and the cinema/movie ids no longer come from the client.
+        ShowtimeSnapshot showtime = showtimePort.getShowtime(ShowtimeId.of(cmd.showtimeId()));
+
         // Step 1: Create booking aggregate
         Booking booking = Booking.initiate(
                 CustomerId.of(cmd.customerId()),
                 ShowtimeId.of(cmd.showtimeId()),
-                cmd.cinemaId(),
-                cmd.movieId(),
+                showtime,
                 cmd.selections(),
                 cmd.paymentMethod(),
                 comboTotal,
@@ -98,7 +101,10 @@ public class BookingSagaOrchestrator {
             updateSaga(booking.getId(), SagaStep.COMPENSATED, "SEAT_PRICE_UNAVAILABLE");
             throw new BusinessException("SEAT_PRICE_UNAVAILABLE", "Could not price the held seats");
         }
-        booking.markSeatsHeld(serverPrices, clock.instant());
+        Map<SeatId, String> serverSeatCodes = ((ShowtimePort.HoldResult.Success) holdResult).heldSeats().stream()
+                .filter(s -> s.seatCode() != null)
+                .collect(Collectors.toMap(s -> SeatId.of(s.seatId()), ShowtimePort.HeldSeat::seatCode, (a, b) -> a));
+        booking.markSeatsHeld(serverPrices, serverSeatCodes, clock.instant());
         updateSaga(booking.getId(), SagaStep.HOLD_SEATS, null);
 
         // Step 6: Validate voucher (optional)

@@ -14,7 +14,7 @@ class BookingRestMapperTest {
     @Test
     void toCommand_keepsOnlyComboIntent_andDropsClientPrice() {
         UUID comboId = UUID.randomUUID();
-        var req = new CreateBookingRequest(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+        var req = new CreateBookingRequest(UUID.randomUUID(),
             List.of(new CreateBookingRequest.SeatRequest(UUID.randomUUID(), "A1", "STANDARD", 100_000)),
             "VNPAY", null,
             List.of(new CreateBookingRequest.ComboItem(comboId, "Combo 1", 3, 1L))); // tampered price

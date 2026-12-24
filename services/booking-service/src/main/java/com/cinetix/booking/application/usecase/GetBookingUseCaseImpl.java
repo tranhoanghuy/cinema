@@ -51,10 +51,10 @@ public class GetBookingUseCaseImpl implements GetBookingUseCase {
                 b.getId().value(),
                 b.getCustomerId().value(),
                 b.getStatus().name(),
-                null,   // movieTitle — not available in booking write model
-                null,   // cinemaName — not available in booking write model
-                null,   // screenName — not available in booking write model
-                null,   // showtimeStart — not available in booking write model
+                b.getShowtime().movieTitle(),
+                b.getShowtime().cinemaName(),
+                b.getShowtime().screenName(),
+                b.getShowtime().startTime(),
                 seats,
                 b.getSubtotal().toLong(),
                 b.getComboTotal().toLong(),

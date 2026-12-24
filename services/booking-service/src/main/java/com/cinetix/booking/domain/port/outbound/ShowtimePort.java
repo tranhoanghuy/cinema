@@ -9,6 +9,9 @@ import java.util.function.Consumer;
 
 public interface ShowtimePort {
 
+    /** @throws com.cinetix.common.exception.BusinessException SHOWTIME_NOT_FOUND or SHOWTIME_SERVICE_UNAVAILABLE */
+    ShowtimeSnapshot getShowtime(ShowtimeId showtimeId);
+
     HoldResult holdSeats(ShowtimeId showtimeId, List<SeatId> seatIds,
                           BookingId bookingId, int ttlSeconds);
 

@@ -52,6 +52,11 @@ public class BookingItem {
 
     void reprice(Money serverPrice) { this.unitPrice = serverPrice.toLong(); }
 
+    /** showtime-service names the seat; the client-sent code is only a hint. */
+    void relabel(String serverSeatCode) {
+        if (serverSeatCode != null && !serverSeatCode.isBlank()) this.seatCode = serverSeatCode;
+    }
+
     public SeatId getSeatId() { return SeatId.of(seatId); }
     public Money getPrice()   { return Money.ofVnd(unitPrice); }
 }

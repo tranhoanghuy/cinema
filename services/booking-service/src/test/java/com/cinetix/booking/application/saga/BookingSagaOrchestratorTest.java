@@ -9,6 +9,7 @@ import com.cinetix.booking.domain.model.valueobject.BookingId;
 import com.cinetix.booking.domain.model.valueobject.PaymentId;
 import com.cinetix.booking.domain.model.valueobject.SeatId;
 import com.cinetix.booking.domain.model.valueobject.SeatSelection;
+import com.cinetix.booking.domain.model.valueobject.ShowtimeSnapshot;
 import com.cinetix.booking.domain.model.valueobject.VoucherCode;
 import com.cinetix.booking.domain.port.outbound.BookingRepository;
 import com.cinetix.booking.domain.port.outbound.ComboCatalogPort;
@@ -60,6 +61,8 @@ class BookingSagaOrchestratorTest {
     private static final long DISCOUNT = 20_000;
     private static final UUID COMBO_ID = UUID.randomUUID();
     private static final long COMBO_PRICE = 80_000;
+    private static final ShowtimeSnapshot SNAPSHOT = new ShowtimeSnapshot(UUID.randomUUID(), "Dune",
+        UUID.randomUUID(), "CGV Vincom", "Screen 3", Instant.parse("2026-12-09T13:00:00Z"));
 
     private BookingRepository bookingRepository;
     private ShowtimePort showtimePort;
@@ -91,11 +94,13 @@ class BookingSagaOrchestratorTest {
             paymentPort, promotionPort, comboCatalogPort, eventPublisher,
             Clock.fixed(Instant.parse("2026-12-09T10:00:00Z"), ZoneOffset.UTC));
 
+        when(showtimePort.getShowtime(any())).thenReturn(SNAPSHOT);
+
         // showtime-service is the price authority: it returns SEAT_PRICE for every requested seat.
         when(showtimePort.holdSeats(any(), any(), any(), anyInt())).thenAnswer(inv -> {
             List<SeatId> seatIds = inv.getArgument(1);
             return HoldResult.success(Instant.parse("2026-12-09T10:10:00Z"), seatIds.stream()
-                .map(id -> new ShowtimePort.HeldSeat(id.value().toString(), "A1", "STANDARD",
+                .map(id -> new ShowtimePort.HeldSeat(id.value().toString(), "B7", "STANDARD",
                     Money.ofVnd(SEAT_PRICE)))
                 .toList(), 10);
         });
@@ -118,10 +123,28 @@ class BookingSagaOrchestratorTest {
 
     private static CreateBookingCommand command(long clientSeatPrice, String voucherCode,
                                                 List<CreateBookingCommand.ComboOrder> combos) {
-        return new CreateBookingCommand(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-            UUID.randomUUID(),
+        return new CreateBookingCommand(UUID.randomUUID(), UUID.randomUUID(),
             List.of(SeatSelection.of(UUID.randomUUID().toString(), "A1", "STANDARD", clientSeatPrice)),
             "VNPAY", voucherCode, combos);
+    }
+
+    @Test
+    void start_snapshotsShowtimeAndServerSeatCodes() {
+        saga.start(command(SEAT_PRICE, null));
+
+        assertThat(saved.get().getShowtime()).isEqualTo(SNAPSHOT);
+        assertThat(saved.get().getItems().get(0).getSeatCode()).isEqualTo("B7");
+    }
+
+    @Test
+    void start_unknownShowtime_createsNothing() {
+        when(showtimePort.getShowtime(any()))
+            .thenThrow(new BusinessException("SHOWTIME_NOT_FOUND", "nope"));
+
+        assertThatThrownBy(() -> saga.start(command(SEAT_PRICE, null)))
+            .isInstanceOf(BusinessException.class);
+        verify(bookingRepository, never()).save(any());
+        verify(showtimePort, never()).holdSeats(any(), any(), any(), anyInt());
     }
 
     @Test

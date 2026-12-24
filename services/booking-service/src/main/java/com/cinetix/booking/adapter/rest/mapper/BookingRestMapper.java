@@ -22,8 +22,7 @@ public class BookingRestMapper {
             req.combos().stream()
                 .map(c -> new CreateBookingCommand.ComboOrder(c.comboId(), c.quantity()))
                 .toList();
-        return new CreateBookingCommand(userId, req.showtimeId(), req.cinemaId(),
-            req.movieId(), selections, req.paymentMethod(), req.voucherCode(), combos);
+        return new CreateBookingCommand(userId, req.showtimeId(), selections, req.paymentMethod(), req.voucherCode(), combos);
     }
 
     public CreateBookingResponse toCreateResponse(BookingDetailDto dto) {
