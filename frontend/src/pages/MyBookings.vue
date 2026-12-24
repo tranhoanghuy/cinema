@@ -91,7 +91,7 @@ import Modal          from '@/components/common/Modal.vue'
 import Spinner        from '@/components/common/Spinner.vue'
 import { useToast }   from '@/composables/useToast'
 import type { Booking, BookingStatus, PagedResponse } from '@/types'
-import { inProgress } from '@/domain/bookingStatus'
+import { inProgress, statusLabel } from '@/domain/bookingStatus'
 import { showtimeLine } from '@/domain/bookingDisplay'
 
 const toast = useToast()
@@ -155,13 +155,6 @@ async function doCancel(): Promise<void> {
 
 function canCancel(status: BookingStatus): boolean {
   return inProgress(status)
-}
-
-function statusLabel(s: string): string {
-  return ({
-    CONFIRMED: 'Đã xác nhận', PAYMENT_PENDING: 'Chờ thanh toán', CONFIRMING: 'Đang xác nhận',
-    COMPENSATING: 'Đang hoàn tác', CANCELLED: 'Đã hủy', FAILED: 'Thất bại'
-  } as Record<string, string>)[s] ?? 'Đang xử lý'
 }
 
 function statusBadge(s: string): string {

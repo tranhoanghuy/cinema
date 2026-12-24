@@ -13,3 +13,18 @@ export const isTerminal      = (s: BookingStatus): boolean => TERMINAL.includes(
 export const inProgress      = (s: BookingStatus): boolean => !isTerminal(s)
 /** The customer has to pay now. */
 export const awaitingPayment = (s: BookingStatus): boolean => s === 'PAYMENT_PENDING'
+
+const LABEL: Record<BookingStatus, string> = {
+  INITIATED:       'Đang xử lý',
+  SEATS_HELD:      'Đang xử lý',
+  VOUCHER_APPLIED: 'Đang xử lý',
+  PAYMENT_PENDING: 'Chờ thanh toán',
+  CONFIRMING:      'Đang xác nhận',
+  CONFIRMED:       'Đã xác nhận',
+  COMPENSATING:    'Đang hoàn tác',
+  CANCELLED:       'Đã hủy',
+  FAILED:          'Thất bại'
+}
+
+/** Customer-facing label; never the raw enum name. */
+export const statusLabel = (s: BookingStatus): string => LABEL[s] ?? 'Đang xử lý'

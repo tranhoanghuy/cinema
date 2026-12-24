@@ -39,9 +39,21 @@
           <span class="text-gray-500">Mã đặt vé</span>
           <span class="font-mono font-medium">{{ booking.bookingId?.slice(-12).toUpperCase() }}</span>
         </div>
+        <div v-if="booking.movieTitle" class="flex justify-between gap-4">
+          <span class="text-gray-500">Phim</span>
+          <span class="font-medium text-right">{{ booking.movieTitle }}</span>
+        </div>
+        <div v-if="showtimeLine(booking)" class="flex justify-between gap-4">
+          <span class="text-gray-500">Suất chiếu</span>
+          <span class="text-right">{{ showtimeLine(booking) }}<template v-if="booking.screenName"> · {{ booking.screenName }}</template></span>
+        </div>
+        <div v-if="booking.seats?.length" class="flex justify-between gap-4">
+          <span class="text-gray-500">Ghế</span>
+          <span class="font-mono text-right">{{ booking.seats.map(s => s.seatCode).join(', ') }}</span>
+        </div>
         <div class="flex justify-between">
           <span class="text-gray-500">Trạng thái</span>
-          <span :class="statusTextColor">{{ booking.status }}</span>
+          <span :class="statusTextColor">{{ statusLabel(booking.status) }}</span>
         </div>
         <div class="flex justify-between">
           <span class="text-gray-500">Tổng tiền</span>
@@ -71,7 +83,8 @@
         <RouterLink :to="{ name: 'MyBookings' }" class="btn-ghost">
           Xem lịch sử đặt vé
         </RouterLink>
-        <RouterLink :to="{ name: 'MyTickets' }" class="btn-primary">
+        <!-- Tickets only exist once the booking is paid and confirmed (F-20). -->
+        <RouterLink v-if="booking.status === 'CONFIRMED'" :to="{ name: 'MyTickets' }" class="btn-primary">
           Xem E-Ticket
         </RouterLink>
       </div>
@@ -86,7 +99,8 @@ import { bookingApi } from '@/api/bookings'
 import { useCountdown } from '@/composables/useCountdown'
 import Spinner from '@/components/common/Spinner.vue'
 import type { Booking, BookingStatus } from '@/types'
-import { awaitingPayment, inProgress } from '@/domain/bookingStatus'
+import { awaitingPayment, inProgress, statusLabel } from '@/domain/bookingStatus'
+import { showtimeLine } from '@/domain/bookingDisplay'
 import { paymentTarget } from '@/domain/paymentRedirect'
 
 const route   = useRoute()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { awaitingPayment, BOOKING_STATUSES, inProgress, isTerminal } from './bookingStatus'
+import { awaitingPayment, BOOKING_STATUSES, inProgress, isTerminal, statusLabel } from './bookingStatus'
 
 describe('booking status helpers', () => {
   it('mirrors every status the booking service can return', () => {
@@ -16,5 +16,10 @@ describe('booking status helpers', () => {
   it('every non-terminal status is still in progress and worth polling', () => {
     for (const s of BOOKING_STATUSES) expect(inProgress(s)).toBe(!isTerminal(s))
     expect(BOOKING_STATUSES.filter(isTerminal)).toEqual(['CONFIRMED', 'CANCELLED', 'FAILED'])
+  })
+
+  it('gives every status a Vietnamese label instead of the enum name', () => {
+    for (const s of BOOKING_STATUSES) expect(statusLabel(s)).not.toMatch(/^[A-Z_]+$/)
+    expect(statusLabel('PAYMENT_PENDING')).toBe('Chờ thanh toán')
   })
 })
