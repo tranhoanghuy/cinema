@@ -101,11 +101,23 @@ public class BookingSagaOrchestrator {
             updateSaga(booking.getId(), SagaStep.COMPENSATED, "SEAT_PRICE_UNAVAILABLE");
             throw new BusinessException("SEAT_PRICE_UNAVAILABLE", "Could not price the held seats");
         }
-        Map<SeatId, String> serverSeatCodes = ((ShowtimePort.HoldResult.Success) holdResult).heldSeats().stream()
-                .filter(s -> s.seatCode() != null)
-                .collect(Collectors.toMap(s -> SeatId.of(s.seatId()), ShowtimePort.HeldSeat::seatCode, (a, b) -> a));
-        booking.markSeatsHeld(serverPrices, serverSeatCodes, clock.instant());
+        Map<SeatId, SeatLabel> serverLabels = ((ShowtimePort.HoldResult.Success) holdResult).heldSeats().stream()
+                .collect(Collectors.toMap(s -> SeatId.of(s.seatId()),
+                        s -> new SeatLabel(s.seatCode(), s.category()), (a, b) -> a));
+        booking.markSeatsHeld(serverPrices, serverLabels, clock.instant());
         updateSaga(booking.getId(), SagaStep.HOLD_SEATS, null);
+
+        // Couple seats are sold in pairs; checked on server data, after the hold (F-19).
+        List<String> unpaired = booking.unpairedCoupleSeats();
+        if (!unpaired.isEmpty()) {
+            tryReleaseSeats(booking, "Couple seat without its pair");
+            booking.fail("Couple seat without its pair: " + String.join(",", unpaired), clock.instant());
+            bookingRepository.save(booking);
+            eventPublisher.publishAll(booking.pullDomainEvents());
+            updateSaga(booking.getId(), SagaStep.COMPENSATED, "COUPLE_SEAT_UNPAIRED");
+            throw new BusinessException("COUPLE_SEAT_UNPAIRED",
+                    "Couple seats must be booked in pairs: " + String.join(",", unpaired));
+        }
 
         // Step 6: Validate voucher (optional)
         if (cmd.voucherCode() != null && !cmd.voucherCode().isBlank()) {

@@ -137,6 +137,24 @@ class BookingSagaOrchestratorTest {
     }
 
     @Test
+    void start_halfACouplePair_isRejected_andSeatReleased() {
+        // The client claims STANDARD; showtime-service says it is half of couple pair H1-H2.
+        org.mockito.Mockito.doAnswer(inv -> {
+            List<SeatId> seatIds = inv.getArgument(1);
+            return HoldResult.success(Instant.parse("2026-12-09T10:10:00Z"), seatIds.stream()
+                .map(id -> new ShowtimePort.HeldSeat(id.value().toString(), "H1", "COUPLE", Money.ofVnd(SEAT_PRICE)))
+                .toList(), 10);
+        }).when(showtimePort).holdSeats(any(), any(), any(), anyInt());
+
+        assertThatThrownBy(() -> saga.start(command(SEAT_PRICE, null)))
+            .isInstanceOf(BusinessException.class)
+            .hasFieldOrPropertyWithValue("errorCode", "COUPLE_SEAT_UNPAIRED");
+        verify(showtimePort).releaseSeats(any(), any(), any(), anyString());
+        verify(paymentPort, never()).initiatePayment(any(), any(), any(), any());
+        assertThat(saved.get().getStatus()).isEqualTo(BookingStatus.FAILED);
+    }
+
+    @Test
     void start_unknownShowtime_createsNothing() {
         when(showtimePort.getShowtime(any()))
             .thenThrow(new BusinessException("SHOWTIME_NOT_FOUND", "nope"));

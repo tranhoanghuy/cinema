@@ -7,6 +7,7 @@ import com.cinetix.booking.domain.event.BookingInitiatedEvent;
 import com.cinetix.booking.domain.model.valueobject.CustomerId;
 import com.cinetix.booking.domain.model.valueobject.PaymentId;
 import com.cinetix.booking.domain.model.valueobject.SeatId;
+import com.cinetix.booking.domain.model.valueobject.SeatLabel;
 import com.cinetix.booking.domain.model.valueobject.SeatSelection;
 import com.cinetix.booking.domain.model.valueobject.ShowtimeId;
 import com.cinetix.booking.domain.model.valueobject.ShowtimeSnapshot;
@@ -118,8 +119,27 @@ class BookingTest {
     void markSeatsHeld_takesSeatCodeFromServer() {
         Booking booking = initiate(List.of(SeatSelection.of(SEAT_ID, "Z99", "STANDARD", 1)), 0);
         booking.markSeatsHeld(Map.of(SeatId.of(SEAT_ID), Money.ofVnd(SERVER_PRICE)),
-            Map.of(SeatId.of(SEAT_ID), "C4"), NOW);
+            Map.of(SeatId.of(SEAT_ID), new SeatLabel("C4", "VIP")), NOW);
         assertThat(booking.getItems().get(0).getSeatCode()).isEqualTo("C4");
+        assertThat(booking.getItems().get(0).getSeatCategory()).isEqualTo("VIP");
+    }
+
+    @Test
+    void unpairedCoupleSeats_findsSeatsWithoutTheirPartner() {
+        String h1 = UUID.randomUUID().toString(), h2 = UUID.randomUUID().toString(), h3 = UUID.randomUUID().toString();
+        Booking booking = initiate(List.of(
+            SeatSelection.of(h1, "H1", "COUPLE", 1), SeatSelection.of(h2, "H2", "COUPLE", 1),
+            SeatSelection.of(h3, "H3", "COUPLE", 1)), 0);
+        assertThat(booking.unpairedCoupleSeats()).containsExactly("H3");
+    }
+
+    @Test
+    void unpairedCoupleSeats_ignoresOtherCategoriesAndAcceptsFullPairs() {
+        String a = UUID.randomUUID().toString(), b = UUID.randomUUID().toString(), c = UUID.randomUUID().toString();
+        Booking booking = initiate(List.of(
+            SeatSelection.of(a, "H4", "COUPLE", 1), SeatSelection.of(b, "H3", "COUPLE", 1),
+            SeatSelection.of(c, "A7", "STANDARD", 1)), 0);
+        assertThat(booking.unpairedCoupleSeats()).isEmpty();
     }
 
     @Test

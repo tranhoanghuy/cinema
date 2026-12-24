@@ -125,15 +125,15 @@ public class Booking extends AggregateRoot<BookingId> {
         markSeatsHeld(serverPrices, Map.of(), at);
     }
 
-    /** As above, and seat codes from showtime-service replace the client-sent ones (they end up on tickets). */
-    public void markSeatsHeld(Map<SeatId, Money> serverPrices, Map<SeatId, String> serverSeatCodes, Instant at) {
+    /** As above, and seat codes/categories from showtime-service replace the client-sent ones (they end up on tickets). */
+    public void markSeatsHeld(Map<SeatId, Money> serverPrices, Map<SeatId, SeatLabel> serverLabels, Instant at) {
         for (BookingItem item : items)
             if (!serverPrices.containsKey(item.getSeatId()))
                 throw new IllegalArgumentException("No server price for seat " + item.getSeatId());
         transition(BookingStatus.SEATS_HELD, at);
         items.forEach(item -> {
             item.reprice(serverPrices.get(item.getSeatId()));
-            item.relabel(serverSeatCodes.get(item.getSeatId()));
+            item.relabel(serverLabels.get(item.getSeatId()));
         });
         this.subtotalValue    = items.stream().mapToLong(i -> i.getPrice().toLong()).sum();
         this.finalAmountValue = subtotalValue + comboTotalValue;
@@ -186,6 +186,26 @@ public class Booking extends AggregateRoot<BookingId> {
     }
 
     // ── Queries ───────────────────────────────────────────────────────────────
+    /**
+     * Couple seats are sold in pairs: columns 1-2, 3-4, ... of a row (F-19). Returns the codes of couple
+     * seats in this booking whose partner is not in it. Run after {@link #markSeatsHeld}, so the
+     * categories and codes are showtime-service's, not the client's.
+     */
+    public List<String> unpairedCoupleSeats() {
+        Set<String> codes = new HashSet<>();
+        items.forEach(i -> codes.add(i.getSeatCode()));
+        List<String> unpaired = new ArrayList<>();
+        for (BookingItem i : items) {
+            if (!"COUPLE".equals(i.getSeatCategory())) continue;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("^([A-Za-z]+)(\\d+)$").matcher(i.getSeatCode());
+            if (!m.matches()) { unpaired.add(i.getSeatCode()); continue; }
+            int col = Integer.parseInt(m.group(2));
+            String partner = m.group(1) + (col % 2 == 1 ? col + 1 : col - 1);
+            if (!codes.contains(partner)) unpaired.add(i.getSeatCode());
+        }
+        return unpaired;
+    }
+
     public boolean isExpired(Clock clock) { return Instant.now(clock).isAfter(expiresAt); }
     public boolean hasVoucher()          { return appliedVoucher != null; }
     public boolean isPaid()              { return paymentId != null; }
