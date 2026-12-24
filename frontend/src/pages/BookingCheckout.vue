@@ -312,11 +312,12 @@ async function applyVoucher(): Promise<void> {
   applyingVoucher.value = true
   voucherError.value = ''
   try {
-    const result = await promotionApi.validateVoucher(
+    const result = await promotionApi.validateVoucher({
       code,
-      bookingStore.showtime.id,
-      grandTotal.value
-    )
+      amount:   bookingStore.totalPrice + comboTotal.value,   // before any discount
+      cinemaId: bookingStore.showtime.cinemaId,
+      movieId:  bookingStore.showtime.movieId
+    })
     if (result.valid) {
       discount.value = result.discount
       voucherApplied.value = true
@@ -328,9 +329,9 @@ async function applyVoucher(): Promise<void> {
     } else {
       voucherError.value = result.message || 'Mã giảm giá không hợp lệ'
     }
-  } catch {
-    voucherApplied.value = true
-    toast.info('Mã sẽ được xác nhận khi thanh toán')
+  } catch (e) {
+    // Never accept a code we could not check: the old fallback let any string through (F-01).
+    voucherError.value = `Không kiểm tra được mã: ${(e as Error).message}`
   } finally {
     applyingVoucher.value = false
   }
