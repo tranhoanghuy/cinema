@@ -64,6 +64,18 @@ public class ShowtimeApplicationService {
         showtimeRepo.save(s);
     }
 
+    /**
+     * Upcoming on-sale showtimes, optionally narrowed to one movie and/or one cinema (F-18).
+     * Separate queries rather than "(:p IS NULL OR ...)" so Postgres never sees an untyped null parameter.
+     */
+    @Transactional(readOnly = true)
+    public List<Showtime> listOnSale(UUID movieId, UUID cinemaId, Instant from) {
+        if (movieId != null && cinemaId != null) return showtimeRepo.findOnSaleForMovieAtCinemaFrom(movieId, cinemaId, from);
+        if (movieId != null) return showtimeRepo.findOnSaleForMovieFrom(movieId, from);
+        if (cinemaId != null) return showtimeRepo.findOnSaleAtCinemaFrom(cinemaId, from);
+        return showtimeRepo.findOnSaleFrom(from);
+    }
+
     @Transactional(readOnly = true)
     public Showtime getById(UUID showtimeId) {
         return showtimeRepo.findById(ShowtimeId.of(showtimeId))

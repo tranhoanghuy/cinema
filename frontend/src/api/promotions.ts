@@ -7,6 +7,7 @@ export const promotionApi = {
       params: { ...(cinemaId ? { cinemaId } : {}), ...(movieId ? { movieId } : {}) }
     }).then(r => r.data),
 
-  validateVoucher: (code: string, showtimeId: string, amount: number): Promise<VoucherValidationResult> =>
-    http.post('/promotions/validate', { code, showtimeId, amount }).then(r => r.data)
+  /** Preview only; the booking saga re-validates against the server-side price. */
+  validateVoucher: (req: { code: string; amount: number; cinemaId?: string; movieId?: string }): Promise<VoucherValidationResult> =>
+    http.post('/promotions/validate', req).then(r => r.data)
 }

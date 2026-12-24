@@ -68,8 +68,9 @@ public class EventConsumer {
         switch (eventType) {
             case "booking.events.confirmed.v1" -> {
                 String bookingId = node.path("aggregateId").path("value").asText();
+                // Showtime details ride on the event since B-17; older events fall back to placeholders.
                 appService.sendBookingConfirmation(customerId, email, bookingId,
-                    "Movie", "Cinema", "Showtime");
+                    textOr(node, "movieTitle", "Movie"), textOr(node, "cinemaName", "Cinema"), showtimeText(node));
             }
             case "booking.events.cancelled.v1" -> {
                 String bookingId = node.path("aggregateId").path("value").asText();
@@ -83,6 +84,23 @@ public class EventConsumer {
             }
             default -> log.debug("Ignoring event type: {}", eventType);
         }
+    }
+
+    private static final java.time.format.DateTimeFormatter SHOWTIME_FORMAT =
+        java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy").withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+
+    /** "19:30 24/12/2026 · Screen 3" in Vietnam time; "Showtime" when the event predates the snapshot. */
+    private static String showtimeText(JsonNode node) {
+        String start = node.path("showtimeStart").asText("");
+        if (start.isBlank()) return "Showtime";
+        String when = SHOWTIME_FORMAT.format(java.time.Instant.parse(start));
+        String screen = node.path("screenName").asText("");
+        return screen.isBlank() ? when : when + " · " + screen;
+    }
+
+    private static String textOr(JsonNode node, String field, String fallback) {
+        String v = node.path(field).asText("");
+        return v.isBlank() ? fallback : v;
     }
 
     private UUID parseUUID(JsonNode node, String field) {

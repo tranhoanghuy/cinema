@@ -1,5 +1,7 @@
 package com.cinetix.booking.domain.model;
 
+import com.cinetix.booking.domain.model.valueobject.SeatLabel;
+
 import com.cinetix.booking.domain.model.valueobject.SeatId;
 import com.cinetix.common.domain.valueobject.Money;
 import jakarta.persistence.*;
@@ -51,6 +53,13 @@ public class BookingItem {
     }
 
     void reprice(Money serverPrice) { this.unitPrice = serverPrice.toLong(); }
+
+    /** showtime-service names the seat; the client-sent code and category are only hints. */
+    void relabel(SeatLabel label) {
+        if (label == null) return;
+        if (label.seatCode() != null && !label.seatCode().isBlank()) this.seatCode = label.seatCode();
+        if (label.category() != null && !label.category().isBlank()) this.seatCategory = label.category();
+    }
 
     public SeatId getSeatId() { return SeatId.of(seatId); }
     public Money getPrice()   { return Money.ofVnd(unitPrice); }

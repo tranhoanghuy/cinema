@@ -10,8 +10,8 @@
       <!-- QR Code -->
       <div class="shrink-0 w-20 h-20 bg-white rounded-lg p-1 flex items-center justify-center">
         <img
-          v-if="ticket.qrCodeBase64"
-          :src="`data:image/png;base64,${ticket.qrCodeBase64}`"
+          v-if="ticket.qrCode"
+          :src="`data:image/png;base64,${ticket.qrCode}`"
           alt="QR Code"
           class="w-full h-full object-contain"
         />
@@ -26,7 +26,7 @@
           <p>{{ ticket.screenName }} · {{ ticket.seatCode }}</p>
           <p>{{ formatDate(ticket.showtimeStart) }}</p>
         </div>
-        <p class="text-xs font-mono text-gray-600">{{ ticket.serialNumber }}</p>
+        <p class="text-xs font-mono text-gray-600">#{{ ticket.id.slice(-12).toUpperCase() }}</p>
       </div>
     </div>
 
@@ -43,23 +43,25 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import dayjs from 'dayjs'
-import type { Ticket } from '@/types'
+import type { Ticket, TicketStatus } from '@/types'
 
 const props = defineProps<{ ticket: Ticket }>()
 
-const statusLabel = computed(() => ({
-  ISSUED:  'Hợp lệ',
-  USED:    'Đã dùng',
-  EXPIRED: 'Hết hạn',
-  VOIDED:  'Hủy'
-}[props.ticket.status] ?? props.ticket.status))
+const STATUS_LABEL: Record<TicketStatus, string> = {
+  ACTIVE:    'Hợp lệ',
+  USED:      'Đã dùng',
+  EXPIRED:   'Hết hạn',
+  CANCELLED: 'Đã hủy'
+}
+const STATUS_BADGE: Record<TicketStatus, string> = {
+  ACTIVE:    'bg-green-900 text-green-300',
+  USED:      'bg-gray-700 text-gray-400',
+  EXPIRED:   'bg-yellow-900 text-yellow-400',
+  CANCELLED: 'bg-red-900 text-red-400'
+}
 
-const statusBadge = computed(() => ({
-  ISSUED:  'bg-green-900 text-green-300',
-  USED:    'bg-gray-700 text-gray-400',
-  EXPIRED: 'bg-yellow-900 text-yellow-400',
-  VOIDED:  'bg-red-900 text-red-400'
-}[props.ticket.status] ?? 'bg-gray-700 text-gray-400'))
+const statusLabel = computed(() => STATUS_LABEL[props.ticket.status] ?? props.ticket.status)
+const statusBadge = computed(() => STATUS_BADGE[props.ticket.status] ?? 'bg-gray-700 text-gray-400')
 
 function formatDate(ts: string): string {
   return dayjs(ts).format('HH:mm — DD/MM/YYYY')

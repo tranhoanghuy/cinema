@@ -111,6 +111,7 @@ import { showtimeApi }     from '@/api/showtimes'
 import { movieApi }        from '@/api/movies'
 import { useSeatMap }      from '@/composables/useSeatMap'
 import { takenSelections } from '@/composables/seatSync'
+import { pairToggle, withPartners } from '@/domain/seatPairs'
 import { useCountdown }    from '@/composables/useCountdown'
 import { useBookingStore } from '@/stores/booking'
 import { useToast }        from '@/composables/useToast'
@@ -165,7 +166,8 @@ onMounted(loadData)
 // A seat the user picked was held or booked by someone else (live update or resync): drop it.
 // Holds are only taken at checkout, so on this page any non-AVAILABLE selected seat is not ours.
 watch(seatMap.seats, seats => {
-  const removed = bookingStore.removeSeats(takenSelections(seats, bookingStore.selected.keys()))
+  // A couple seat cannot be kept without its partner, so a half-taken pair goes as a whole.
+  const removed = bookingStore.removeSeats(withPartners(takenSelections(seats, bookingStore.selected.keys()), seats))
   if (removed.length > 0) {
     toast.error(`Ghế ${removed.map(s => s.seatCode).join(', ')} vừa được người khác chọn`)
   }
@@ -182,11 +184,19 @@ watchEffect(() => {
 })
 
 function handleToggleSeat(seat: SeatStatus): void {
-  if (!bookingStore.selected.has(seat.seatId) && bookingStore.seatCount >= MAX_SEATS) {
+  const seats = seatMap.seats.value
+  const change = pairToggle(seat, seats, new Set(bookingStore.selected.keys()))
+  if ('error' in change) {
+    toast.error(change.error)
+    return
+  }
+  if (bookingStore.seatCount + change.add.length > MAX_SEATS) {
     toast.error(`Bạn chỉ có thể chọn tối đa ${MAX_SEATS} ghế`)
     return
   }
-  bookingStore.toggleSeat(seat)
+  bookingStore.removeSeats(change.remove)
+  const byId = new Map(seats.map(s => [s.seatId, s]))
+  change.add.forEach(id => { const s = byId.get(id); if (s) bookingStore.toggleSeat(s) })
 }
 
 function formatPrice(p: number): string {

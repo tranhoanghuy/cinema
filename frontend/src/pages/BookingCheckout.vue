@@ -122,6 +122,7 @@
           </button>
         </div>
 
+        <p v-if="voucherApplied && applyingVoucher" class="text-gray-400 text-xs">Đang tính lại giảm giá…</p>
         <p v-if="voucherError" class="text-red-400 text-xs flex items-center gap-1">
           <span>⚠</span> {{ voucherError }}
         </p>
@@ -179,7 +180,7 @@
           </div>
         </div>
 
-        <button @click="submitBooking" :disabled="submitting || !paymentMethod"
+        <button @click="submitBooking" :disabled="submitting || applyingVoucher || !paymentMethod"
                 class="btn-primary w-full py-3.5 text-base font-semibold">
           <span v-if="submitting" class="flex items-center justify-center gap-2">
             <span class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -200,6 +201,8 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { paymentTarget } from '@/domain/paymentRedirect'
+import { useVoucher } from '@/composables/useVoucher'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import 'dayjs/locale/vi'
@@ -260,11 +263,17 @@ const selectedCombos = computed(() =>
 )
 
 // ── Voucher state ─────────────────────────────────────────────────────────
-const voucherCode    = ref('')
-const voucherApplied = ref(false)
-const applyingVoucher = ref(false)
-const voucherError   = ref('')
-const discount       = ref(0)
+// The discount is re-checked whenever the pre-discount total changes (combos), so the page
+// never shows a figure the server would not charge.
+const orderTotal = computed(() => bookingStore.totalPrice + comboTotal.value)
+const voucher = useVoucher((code, amount) => promotionApi.validateVoucher({
+  code,
+  amount,
+  cinemaId: bookingStore.showtime?.cinemaId,
+  movieId:  bookingStore.showtime?.movieId
+}), orderTotal)
+const { code: voucherCode, applied: voucherApplied, checking: applyingVoucher,
+        error: voucherError, discount } = voucher
 
 // ── Payment method ────────────────────────────────────────────────────────
 const paymentMethod = ref('VNPAY')
@@ -277,9 +286,7 @@ const paymentMethods = [
 ]
 
 // ── Grand total ───────────────────────────────────────────────────────────
-const grandTotal = computed(() =>
-  bookingStore.totalPrice + comboTotal.value - discount.value
-)
+const grandTotal = computed(() => orderTotal.value - discount.value)
 
 // ── Submit state ──────────────────────────────────────────────────────────
 const submitting  = ref(false)
@@ -307,40 +314,19 @@ onMounted(async () => {
 
 // ── Voucher ───────────────────────────────────────────────────────────────
 async function applyVoucher(): Promise<void> {
-  const code = voucherCode.value.trim()
-  if (!code || !bookingStore.showtime) return
-  applyingVoucher.value = true
-  voucherError.value = ''
-  try {
-    const result = await promotionApi.validateVoucher(
-      code,
-      bookingStore.showtime.id,
-      grandTotal.value
+  if (!bookingStore.showtime) return
+  await voucher.apply()
+  if (voucherApplied.value) {
+    toast.success(
+      discount.value > 0
+        ? `Áp dụng thành công! Giảm ${formatPrice(discount.value)}`
+        : 'Mã hợp lệ, sẽ được áp dụng khi thanh toán'
     )
-    if (result.valid) {
-      discount.value = result.discount
-      voucherApplied.value = true
-      toast.success(
-        discount.value > 0
-          ? `Áp dụng thành công! Giảm ${formatPrice(discount.value)}`
-          : 'Mã hợp lệ, sẽ được áp dụng khi thanh toán'
-      )
-    } else {
-      voucherError.value = result.message || 'Mã giảm giá không hợp lệ'
-    }
-  } catch {
-    voucherApplied.value = true
-    toast.info('Mã sẽ được xác nhận khi thanh toán')
-  } finally {
-    applyingVoucher.value = false
   }
 }
 
 function removeVoucher(): void {
-  voucherCode.value    = ''
-  voucherApplied.value = false
-  voucherError.value   = ''
-  discount.value       = 0
+  voucher.remove()
 }
 
 // ── Submit ────────────────────────────────────────────────────────────────
@@ -351,8 +337,6 @@ async function submitBooking(): Promise<void> {
   try {
     const payload = {
       showtimeId:    bookingStore.showtime.id,
-      cinemaId:      bookingStore.showtime.cinemaId,
-      movieId:       bookingStore.showtime.movieId,
       seats:         bookingStore.selectedList.map(s => ({
         seatId:   s.seatId,
         seatCode: s.seatCode,
@@ -366,8 +350,18 @@ async function submitBooking(): Promise<void> {
 
     const booking = await bookingApi.create(payload)
     bookingStore.reset()
-    toast.success('Đặt vé thành công!')
-    router.push({ name: 'BookingConfirmation', params: { id: booking.bookingId } })
+    // Not booked yet: seats are held until payment (F-20). Go straight to paying; the
+    // confirmation page keeps a pay button as the way back.
+    const target = paymentTarget(booking.paymentUrl)
+    toast.success('Đã giữ ghế. Vui lòng thanh toán để hoàn tất đặt vé.')
+    if (target?.kind === 'route') {
+      await router.replace({ name: 'BookingConfirmation', params: { id: booking.bookingId } })
+      router.push(target.path)
+    } else if (target?.kind === 'external') {
+      window.location.assign(target.url)
+    } else {
+      router.push({ name: 'BookingConfirmation', params: { id: booking.bookingId } })
+    }
   } catch (e) {
     submitError.value = (e as Error).message
     toast.error((e as Error).message)

@@ -6,8 +6,9 @@
       <p class="text-xs text-gray-500 mt-1.5 tracking-widest uppercase">Màn hình</p>
     </div>
 
-    <!-- Seat grid -->
-    <div class="flex flex-col items-center gap-2">
+    <!-- Seat grid. w-max + mx-auto centres it when it fits and lets it scroll from the first seat
+         when it does not; items-center on the scroll box itself clipped the left side on phones (F-17). -->
+    <div class="w-max mx-auto flex flex-col items-center gap-2 px-2">
       <div v-for="[row, rowSeats] in seatsByRow" :key="row" class="flex items-center gap-1.5">
         <!-- Row label -->
         <span class="w-5 text-center text-xs text-gray-600 shrink-0 select-none font-mono">{{ row }}</span>
@@ -23,7 +24,7 @@
             <button
               :disabled="!isSelectable(seat)"
               :title="`${seat.seatCode} — ${formatCategory(seat.category)} — ${formatPrice(seat.unitPrice)}`"
-              :class="['seat-btn', seatClass(seat), seat.category === 'COUPLE' ? 'w-9' : 'w-7']"
+              :class="['seat-btn shrink-0', seatClass(seat), seat.category === 'COUPLE' ? 'w-9' : 'w-7']"
               @click="$emit('toggle', seat)"
             >
               <span class="text-[9px] leading-none select-none font-mono">{{ colNum(seat.seatCode) }}</span>

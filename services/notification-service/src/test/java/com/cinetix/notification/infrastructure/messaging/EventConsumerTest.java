@@ -55,6 +55,23 @@ class EventConsumerTest {
         return builder.build();
     }
 
+    @Test
+    void confirmation_usesShowtimeSnapshotFromEvent() throws Exception {
+        when(processedEvents.markIfFirst(any(), any())).thenReturn(true);
+        String json = """
+            {"eventType":"booking.events.confirmed.v1",
+             "aggregateId":{"value":"b-1"},"customerId":{"value":"%s"},
+             "movieTitle":"Dune","cinemaName":"CGV Vincom","screenName":"Screen 3",
+             "showtimeStart":"2026-12-24T12:30:00Z"}""".formatted(UUID.randomUUID());
+
+        consumer.consume(MessageBuilder.withBody(json.getBytes(StandardCharsets.UTF_8)).setDeliveryTag(TAG)
+            .setMessageId(UUID.randomUUID().toString()).build(), channel);
+
+        // 12:30Z is 19:30 in Vietnam.
+        verify(appService).sendBookingConfirmation(any(), anyString(), eq("b-1"),
+            eq("Dune"), eq("CGV Vincom"), eq("19:30 24/12/2026 · Screen 3"));
+    }
+
     private void verifyConfirmationSent(int times) {
         verify(appService, org.mockito.Mockito.times(times)).sendBookingConfirmation(
             any(), anyString(), anyString(), anyString(), anyString(), anyString());

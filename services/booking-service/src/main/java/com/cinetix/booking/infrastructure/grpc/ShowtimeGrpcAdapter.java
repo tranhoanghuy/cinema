@@ -6,7 +6,11 @@ import com.cinetix.booking.domain.model.valueobject.ShowtimeId;
 import com.cinetix.booking.domain.port.outbound.ShowtimePort;
 import com.cinetix.common.domain.valueobject.Money;
 import com.cinetix.common.exception.BusinessException;
+import com.cinetix.booking.domain.model.valueobject.ShowtimeSnapshot;
 import com.cinetix.grpc.showtime.v1.ConfirmSeatsRequest;
+import com.cinetix.grpc.showtime.v1.GetShowtimeRequest;
+import com.cinetix.grpc.showtime.v1.GetShowtimeResponse;
+import com.cinetix.grpc.showtime.v1.ShowtimeDetail;
 import com.cinetix.grpc.showtime.v1.ConfirmSeatsResponse;
 import com.cinetix.grpc.showtime.v1.HoldSeatsRequest;
 import com.cinetix.grpc.showtime.v1.HoldSeatsResponse;
@@ -23,6 +27,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 @Component
@@ -33,6 +38,30 @@ public class ShowtimeGrpcAdapter implements ShowtimePort {
     private ShowtimeServiceGrpc.ShowtimeServiceBlockingStub stub;
 
     private static final long DEADLINE_MS = 5000L;
+
+    @Override
+    public ShowtimeSnapshot getShowtime(ShowtimeId showtimeId) {
+        GetShowtimeResponse response;
+        try {
+            response = stub.withDeadlineAfter(DEADLINE_MS, TimeUnit.MILLISECONDS)
+                    .getShowtime(GetShowtimeRequest.newBuilder().setShowtimeId(showtimeId.toString()).build());
+        } catch (io.grpc.StatusRuntimeException e) {
+            log.error("getShowtime failed for {}: {}", showtimeId, e.getStatus());
+            throw new BusinessException("SHOWTIME_SERVICE_UNAVAILABLE", "Showtime service unavailable, please retry");
+        }
+        if (!response.hasShowtime()) {
+            throw new BusinessException("SHOWTIME_NOT_FOUND", "Showtime not found: " + showtimeId);
+        }
+        return toSnapshot(response.getShowtime());
+    }
+
+    static ShowtimeSnapshot toSnapshot(ShowtimeDetail d) {
+        return new ShowtimeSnapshot(
+                UUID.fromString(d.getMovieId()), d.getMovieTitle(),
+                UUID.fromString(d.getCinemaId()), d.getCinemaName(),
+                d.getScreenName(),
+                Instant.ofEpochSecond(d.getStartTime().getSeconds(), d.getStartTime().getNanos()));
+    }
 
     @Override
     @CircuitBreaker(name = "showtime-service", fallbackMethod = "holdSeatsFallback")

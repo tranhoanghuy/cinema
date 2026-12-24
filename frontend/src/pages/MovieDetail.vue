@@ -157,7 +157,7 @@ onMounted(async () => {
   try {
     [movie.value, showtimes.value] = await Promise.all([
       movieApi.getById(route.params.id as string),
-      showtimeApi.list()
+      showtimeApi.list({ movieId: route.params.id as string })
     ])
   } finally {
     loading.value = false

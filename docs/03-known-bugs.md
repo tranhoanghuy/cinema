@@ -1,6 +1,7 @@
 # 03: Danh sách bug đã biết
 
 > Gom từ đợt rà soát tĩnh ngày 2026-12-09 và `../PROJECT_REVIEW.md` (ký hiệu C-/H-/M-/L-). Đường dẫn tính từ `services/` nếu không ghi khác.
+> Bổ sung 2026-12-24: B-41 đến B-51 (rà soát khả năng chịu tải, đọc code, chưa load test) và F-14 đến F-24 (rà soát UI/UX, chạy FE trên trình duyệt với API giả lập).
 > **Chưa chạy thử để xác nhận.** Những bug ghi "cần xác nhận" thì chạy thử trước khi sửa.
 
 ## P0: làm hỏng luồng chính hoặc mất tiền
@@ -37,7 +38,7 @@ Cả hai cần retry có backoff (D3). **Payment hoàn tất sau khi booking đ�
 | B-14 | ✅ **ĐÃ SỬA 2026-12-22.** Ticket, payment, booking, conversation: chủ sở hữu hoặc ADMIN (chat thêm STAFF), người khác nhận 404; `validate` cần STAFF/ADMIN. Ticket: `getByBooking` không kiểm tra ownership; `validate` không yêu cầu role staff (H-2, H-3) | `ticket-service/.../TicketController.java:23-36` |
 | B-15 | ✅ **ĐÃ SỬA 2026-12-22.** `GET /users/{id}` chỉ ADMIN. `GET /users/{id}` lộ PII (M-1) | `identity-service/.../UserProfileController.java:50` |
 | B-16 | 🟡 **Đã sửa phần chính 2026-12-09** (inbox `processed_events`, xem A4). Còn thiếu UNIQUE(booking_id, seat_id). Mô tả gốc: consumer không idempotent; không có UNIQUE(booking_id, seat_id), nên redeliver sẽ tạo ticket trùng | `ticket-service/.../BookingEventConsumer.java:35`, `V1__create_ticket_schema.sql:19` |
-| B-17 | Ticket và notification dùng metadata placeholder (`"N/A"`, `"Movie"`, `Instant.now()`, `user@example.com`) (H-6) | `BookingEventConsumer.java:52-63`; `notification-service/.../EventConsumer.java:34,41` |
+| B-17 | 🟡 **Sửa phần lớn 2026-12-24 (H1, `3c1b013`).** Booking lưu snapshot suất chiếu (gRPC `GetShowtime`); `BookingConfirmedEvent` mang phim, rạp, phòng, giờ chiếu, mã ghế và giá từng ghế; ticket và notification dùng dữ liệu này (event cũ vẫn rơi về placeholder). Test: `BookingConfirmedEventJsonTest`, `BookingEventConsumerTest`, `EventConsumerTest`. *Còn lại: email khách trong notification vẫn là `user@example.com`.* Ticket và notification dùng metadata placeholder (`"N/A"`, `"Movie"`, `Instant.now()`, `user@example.com`) (H-6) | `BookingEventConsumer.java:52-63`; `notification-service/.../EventConsumer.java:34,41` |
 | B-18 | Expiry job chỉ quét `PAYMENT_PENDING`, sót `SEATS_HELD`/`VOUCHER_APPLIED` (H-10) | `booking-service/.../BookingJpaRepository.java:17` |
 | B-19 | Gọi gRPC trong một DB transaction dài. Nếu gặp `RuntimeException` không phải `BusinessException` thì rollback toàn bộ nhưng ghế vẫn đang bị hold | `BookingSagaOrchestrator.java:40-134`, `Booking.java:133` |
 | B-20 | Retry không bao giờ chạy vì fallback của Circuit Breaker nuốt exception | `booking-service/.../ShowtimeGrpcAdapter.java:37-38` |
@@ -67,20 +68,57 @@ Cả hai cần retry có backoff (D3). **Payment hoàn tất sau khi booking đ�
 | B-39 | ✅ **ĐÃ SỬA 2026-12-19.** Relay chuyển vào `libs/cinetix-outbox`, `findPendingBatch` dùng `FOR UPDATE SKIP LOCKED`; test đồng thời trong `OutboxJpaRepositoryTest`. Outbox relay không dùng `FOR UPDATE SKIP LOCKED`, nên chạy nhiều replica (HPA min 2) sẽ publish trùng | `OutboxEventPublisher.relay()` |
 | B-40 | STOMP simple broker in-memory, trong khi HPA min 2 replica, nên broadcast không tới client đang kết nối ở pod khác | `showtime/chat WebSocketConfig` |
 
+## Scale và độ tin cậy khi tải lớn (rà soát 2026-12-24)
+
+> Phát hiện từ đọc code, chưa có số đo. Mức độ: 🔴 mất tiền hoặc mất dữ liệu, 🟠 nghẽn khi tải tăng, 🟡 nên dọn.
+
+| ID | Mức | Bug | Vị trí | Hướng sửa |
+|---|---|---|---|---|
+| B-41 | 🔴 | Outbox bỏ cuộc sau vài lần thử (broker lỗi khoảng 15 giây là đủ): event bị đánh dấu FAILED và không có gì gửi lại. Vì vậy outbox **chưa** đảm bảo at-least-once | `libs/cinetix-outbox/.../OutboxEventPublisher.java`, `handleFailure` | Lỗi kết nối broker thì thử lại mãi; chỉ FAILED khi payload hỏng; có alert và cách gửi lại |
+| B-42 | 🔴 | Không có publisher confirm: `send()` không ném lỗi là đánh dấu đã gửi, dù broker có thể chưa nhận hoặc không route được | `OutboxEventPublisher.relay()` | Bật confirm (correlated) và `mandatory`, có ack mới đánh dấu |
+| B-43 | 🔴 | `confirmSeats` timeout bị coi là thất bại: saga hoàn tiền, nhưng showtime có thể đã commit BOOKED. Ghế kẹt vĩnh viễn, không ai sở hữu | `BookingSagaOrchestrator.java:202` | Timeout là kết quả chưa rõ: gọi lại (đã idempotent) hoặc hỏi trạng thái rồi mới bù trừ; cần thao tác nhả ghế BOOKED theo bookingId |
+| B-44 | 🟠 | `holdSeats` timeout thì không nhả ghế, ghế bị khóa tới khi hết TTL 10 phút | `BookingSagaOrchestrator.java:71` | Release phòng hờ khi kết quả chưa rõ |
+| B-45 | 🟠 | Booking và ghế giữ 10 phút, payment sống 15 phút: khách trả tiền ở phút 10–15 thì bị hoàn tiền | `Booking.java:89`; `Payment.java:85` | Payment nhận `expiresAt` từ booking, hết hạn trước booking |
+| B-46 | 🔴 | Mock PSP bật mặc định và webhook secret có giá trị mặc định trong repo; Helm không ghi đè. Deploy nguyên trạng thì có thể xác nhận vé mà không trả tiền | `payment-service/.../application.yml:71,75`; `infrastructure/helm/values/payment-service.yaml` | Mặc định tắt; chỉ bật ở profile dev/docker; thiếu secret thì không khởi động |
+| B-47 | 🟠 | Rate limit 50 req/s tính theo địa chỉ kết nối. Đứng sau nginx/ingress thì mọi khách dùng chung một hạn mức. Trang xác nhận poll 3 giây/lần, nên khoảng 150 người chờ là hết hạn mức | `RateLimiterConfig.java:13`; `api-gateway/.../application.yml:31`; `BookingConfirmation.vue:112` | Key theo user (`sub`), khách vãng lai theo `X-Forwarded-For` từ proxy tin cậy; poll giãn dần hoặc đẩy qua WS |
+| B-48 | 🟠 | Bộ đếm `available_seats` là một dòng nóng có `@Version`: nhiều khách cùng suất confirm một lúc sẽ đụng nhau, hết lượt thử thì đơn đã trả tiền bị lỗi | `SeatReservationService.bookWithRetry` | `UPDATE ... SET available_seats = available_seats - :n`, hoặc đếm từ `seat_status` |
+| B-49 | 🟠 | Tổng connection pool là 130 với một pod mỗi service, trong khi Postgres mặc định cho 100 | `*/application.yml` (`maximum-pool-size`) | Giảm pool, thêm PgBouncer, tính theo số replica tối đa của HPA |
+| B-50 | 🟡 | Relay outbox và `BookingExpiryJob` dùng chung scheduler một thread, việc này chậm thì việc kia chờ | `OutboxEventPublisher.java:55`; `BookingExpiryJob.java:24` | Tách scheduler hoặc tăng `spring.task.scheduling.pool.size` |
+| B-51 | 🟠 | Helm của booking-service không khai báo địa chỉ gRPC của showtime, payment, promotion | `infrastructure/helm/values/booking-service.yaml` | Thêm biến môi trường (gộp vào E4) |
+
 ## Frontend
 
 | ID | Bug | Vị trí (`frontend/src/`) |
 |---|---|---|
-| F-01 | Voucher fail-open: mọi lỗi (kể cả 404 do endpoint không tồn tại) đều coi như voucher hợp lệ (L-3) | `pages/BookingCheckout.vue:331-333` |
-| F-02 | Gọi endpoint không tồn tại `POST /promotions/validate` | `api/promotions.ts` |
+| F-01 | ✅ **ĐÃ SỬA 2026-12-24 (H2, `ad2bef4` + commit sửa sau review).** Lỗi khi kiểm tra mã giờ hiện thông báo, không nhận mã. Đổi combo khi đang có mã thì giảm giá được tính lại (debounce, bỏ response cũ, khóa nút đặt vé trong lúc kiểm tra); mã không còn hợp lệ thì bị gỡ. Test: `useVoucher.test.ts`. Voucher fail-open: mọi lỗi (kể cả 404 do endpoint không tồn tại) đều coi như voucher hợp lệ (L-3) | `pages/BookingCheckout.vue:331-333` |
+| F-02 | ✅ **ĐÃ SỬA 2026-12-24 (H2, `ad2bef4`).** Thêm `POST /promotions/validate` (cần đăng nhập, trả `valid=false` kèm lý do). Test: `VoucherPreviewTest`. Gọi endpoint không tồn tại `POST /promotions/validate` | `api/promotions.ts` |
 | F-03 | Validate voucher với `grandTotal` (đã cộng combo và trừ discount) | `BookingCheckout.vue:318` |
 | F-04 | ✅ **ĐÃ SỬA 2026-12-19.** Ghế đang chọn mà chuyển sang HELD/BOOKED (WS hoặc resync) thì bị gỡ khỏi selection kèm toast. Ghế đang chọn bị người khác HOLD qua WS nhưng không bị gỡ khỏi `selected` | `composables/useSeatMap.ts:37-41` |
 | F-05 | ✅ **ĐÃ SỬA 2026-12-19.** `connectWs` hủy client cũ, callback của client cũ bị bỏ qua; `expiredHandled` reset khi tải lại. Bấm "Thử lại" thì STOMP client cũ không bị deactivate (leak); `expiredHandled` không reset (L-2) | `pages/SeatSelection.vue:148-171` |
 | F-06 | ✅ **ĐÃ SỬA 2026-12-19.** Mỗi lần (re)connect: subscribe trước, tải lại snapshot, buffer message trong lúc tải rồi replay; bỏ message cũ theo `timestamp` từng ghế. Test: `seatSync.test.ts` (vitest). Không refetch snapshot ghế sau khi reconnect WS, nên mất các update trong lúc đứt kết nối | `useSeatMap.ts` |
-| F-07 | Booking store không persist: đăng nhập qua Keycloak hoặc F5 ở checkout là mất ghế đã chọn (H-11) | `stores/booking.ts` |
+| F-07 | ✅ **ĐÃ SỬA 2026-12-24 (H2, `22d2b02`).** Lựa chọn lưu trong sessionStorage; mở lại cùng suất thì giữ ghế. Test: `stores/booking.test.ts`. Booking store không persist: đăng nhập qua Keycloak hoặc F5 ở checkout là mất ghế đã chọn (H-11) | `stores/booking.ts` |
 | F-08 | `try/finally` không có `catch` ở nhiều trang nên UI trắng khi lỗi (M-7, M-8) | Home, MovieDetail, BookingConfirmation, MyBookings, MyTickets |
 | F-09 | Interval refresh token không bao giờ clear; `getToken` lỗi thì logout redirect, còn interval lỗi thì chỉ xóa state (M-6) | `stores/auth.ts:67-93` |
 | F-10 | Axios interceptor làm mất HTTP status (chỉ còn `new Error(message)`) | `api/index.ts:19-25` |
-| F-11 | `MovieDetail` tải **toàn bộ** showtime rồi lọc phía client | `pages/MovieDetail.vue:160` |
+| F-11 | ✅ **ĐÃ SỬA 2026-12-24 (H2, `e9d11e9`).** `MovieDetail` gửi `movieId`. `MovieDetail` tải **toàn bộ** showtime rồi lọc phía client | `pages/MovieDetail.vue:160` |
 | F-12 | Không có file cấu hình ESLint nên `npm run lint` fail; không có test | `package.json` |
 | F-13 | `.env.production` trỏ Keycloak về localhost (C-3) | `frontend/.env.production` |
+
+### UI/UX (rà soát 2026-12-24)
+
+> Chạy FE thật ở 1366px và 390px, API giả lập theo DTO của BE. F-21 và F-24 xác nhận bằng đọc code.
+> Đã giao Dev: F-01, F-02, F-07, F-11, F-14 đến F-20 và B-17.
+
+| ID | Bug | Vị trí |
+|---|---|---|
+| F-14 | ✅ **ĐÃ SỬA 2026-12-24 (H1, `61d5eed`).** FE đọc `qrCode`; bỏ `serialNumber`, hiện mã vé từ `id`. **Vé không hiện QR.** BE trả `qrCode`, FE đọc `qrCodeBase64`; FE cũng khai báo `serialNumber` mà BE không có | `types/index.ts`; `components/ticket/TicketCard.vue` |
+| F-15 | ✅ **ĐÃ SỬA 2026-12-24 (H1, `61d5eed`).** FE dùng `ACTIVE/USED/CANCELLED/EXPIRED`. Trạng thái vé lệch: BE `ACTIVE/USED/CANCELLED/EXPIRED`, FE `ISSUED/USED/EXPIRED/VOIDED`, nên hiện chữ thô | `types/index.ts`; `TicketCard.vue` |
+| F-16 | ✅ **ĐÃ SỬA 2026-12-24 (H1, `61d5eed`, `3c1b013`, `fc67d4e`).** BE trả snapshot suất chiếu; lịch sử bỏ phần thiếu thay vì "Invalid Date"; trang xác nhận hiện phim, suất, ghế và nhãn trạng thái tiếng Việt. Booking cũ vẫn không có snapshot. Lịch sử đặt vé hiện "Phim · Invalid Date"; trang xác nhận không có phim, rạp, ghế, giờ chiếu và in thẳng `PAYMENT_PENDING`. BE trả `null` cho các trường này | `GetBookingUseCaseImpl.toDto`; `pages/MyBookings.vue`, `BookingConfirmation.vue` |
+| F-17 | ✅ **ĐÃ SỬA 2026-12-24 (H2, `b4d81ea`).** Lưới ghế `w-max mx-auto` trong khung cuộn. Reviewer đã kiểm tra trên trình duyệt ở 390px. Mobile 390px: sơ đồ ghế bị cắt bên trái, không cuộn tới được. C1 không bấm được; A1, B1, C2, D1, E1 bị cắt một phần. Do `items-center` trong khung `overflow-x-auto` | `components/seat/SeatMap.vue:2-10` |
+| F-18 | ✅ **ĐÃ SỬA 2026-12-24 (H2, `e9d11e9`).** `GET /showtimes` lọc theo `movieId`/`cinemaId`, chỉ suất ON_SALE sắp chiếu. Test: `ShowtimeListingTest`. *Query JPQL chưa chạy trên Postgres thật.* Trang rạp hiện suất của mọi rạp vì `GET /showtimes` bỏ qua `cinemaId` và `movieId` (cùng gốc với F-11) | `ShowtimeController.java:32`; `pages/CinemaDetail.vue` |
+| F-19 | ✅ **ĐÃ SỬA 2026-12-24 (H2, `3c61948`).** FE chọn/bỏ theo cặp; booking-service từ chối nửa cặp (`COUPLE_SEAT_UNPAIRED`) dựa trên dữ liệu của showtime-service. Giá vẫn tính theo ghế. Test: `seatPairs.test.ts`, `BookingTest`, `BookingSagaOrchestratorTest`. Ghế COUPLE bán lẻ từng ghế, không bắt chọn theo cặp | `SeatMap.vue`; `composables/useSeatMap.ts` |
+| F-20 | ✅ **ĐÃ SỬA 2026-12-24 (H2, `1e9a2a2`, `fc67d4e`).** Tạo booking xong chuyển thẳng tới trang thanh toán, thông báo "Đã giữ ghế"; nút E-Ticket chỉ hiện khi CONFIRMED. Báo "Đặt vé thành công!" khi chưa trả tiền, rồi bắt bấm thêm "Thanh toán ngay"; nút "Xem E-Ticket" hiện cả khi chưa trả tiền | `BookingCheckout.vue:369`; `BookingConfirmation.vue` |
+| F-21 | Lưu hồ sơ báo thành công nhưng không lưu gì: FE gửi `displayName/phoneNumber/...`, BE nhận `fullName/phone/avatarUrl` và bỏ qua `null` | `pages/Profile.vue:89`; `UserProfileController.java:66` |
+| F-22 | Nhãn tuổi luôn màu xanh: FE chỉ nhận `C13/C16/C18`, dữ liệu dùng `T13/T16/T18` | `components/movie/MovieCard.vue:62` |
+| F-23 | Đồng hồ "Thời gian chọn" 5 phút chỉ chạy ở FE, ghế chưa được giữ; checkout không có đồng hồ. Khách chọn combo xong mới biết mất ghế | `pages/SeatSelection.vue`; `BookingCheckout.vue` |
+| F-24 | Accessibility của sơ đồ ghế: ô 28px, chữ 9px, loại ghế chỉ phân biệt bằng màu, không có `aria-label`/`aria-pressed` | `SeatMap.vue` |

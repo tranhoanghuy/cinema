@@ -1,21 +1,54 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import type { Showtime, Movie, SeatStatus } from '@/types'
 
+/**
+ * The in-progress selection is kept in sessionStorage (this tab only) so a reload on checkout
+ * does not throw the customer back to Home (F-07). Seat availability is re-checked on the seat
+ * page and by the booking saga, so a stale copy cannot sell a taken seat.
+ */
+const STORAGE_KEY = 'cinetix.booking'
+
+interface Saved { showtime: Showtime; movie: Movie | null; seats: SeatStatus[] }
+
+function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null {
+  return typeof sessionStorage === 'undefined' ? null : sessionStorage
+}
+
+function load(): Saved | null {
+  try {
+    const raw = storage()?.getItem(STORAGE_KEY)
+    return raw ? JSON.parse(raw) as Saved : null
+  } catch {
+    return null
+  }
+}
+
 export const useBookingStore = defineStore('booking', () => {
-  const showtime = ref<Showtime | null>(null)
-  const movie    = ref<Movie | null>(null)
-  const selected = ref<Map<string, SeatStatus>>(new Map())
+  const saved    = load()
+  const showtime = ref<Showtime | null>(saved?.showtime ?? null)
+  const movie    = ref<Movie | null>(saved?.movie ?? null)
+  const selected = ref<Map<string, SeatStatus>>(new Map((saved?.seats ?? []).map(s => [s.seatId, s])))
+
+  watch([showtime, movie, selected], () => {
+    const store = storage()
+    if (!store) return
+    if (!showtime.value) { store.removeItem(STORAGE_KEY); return }
+    const value: Saved = { showtime: showtime.value, movie: movie.value, seats: [...selected.value.values()] }
+    store.setItem(STORAGE_KEY, JSON.stringify(value))
+  }, { deep: true, flush: 'sync' })
 
   const selectedList = computed(() => [...selected.value.values()])
   const totalPrice   = computed(() =>
     selectedList.value.reduce((sum, s) => sum + Number(s.unitPrice), 0))
   const seatCount    = computed(() => selected.value.size)
 
+  /** Coming back to the same showtime (Back from checkout) keeps the seats already picked. */
   function setContext(showtimeData: Showtime, movieData: Movie | null): void {
+    const sameShowtime = showtime.value?.id === showtimeData.id
     showtime.value = showtimeData
-    movie.value    = movieData
-    selected.value = new Map()
+    movie.value    = movieData ?? (sameShowtime ? movie.value : null)
+    if (!sameShowtime) selected.value = new Map()
   }
 
   function toggleSeat(seat: SeatStatus): void {

@@ -28,11 +28,8 @@ public class Booking extends AggregateRoot<BookingId> {
     @AttributeOverride(name = "value", column = @Column(name = "showtime_id", nullable = false))
     private ShowtimeId showtimeId;
 
-    @Column(name = "cinema_id", nullable = false)
-    private UUID cinemaId;
-
-    @Column(name = "movie_id", nullable = false)
-    private UUID movieId;
+    @Embedded
+    private ShowtimeSnapshot showtime;
 
     @OneToMany(mappedBy = "booking", cascade = CascadeType.ALL,
                orphanRemoval = true, fetch = FetchType.EAGER)
@@ -90,11 +87,12 @@ public class Booking extends AggregateRoot<BookingId> {
 
     // ── Factory ──────────────────────────────────────────────────────────────
     public static Booking initiate(CustomerId customerId, ShowtimeId showtimeId,
-                                    UUID cinemaId, UUID movieId,
+                                    ShowtimeSnapshot showtime,
                                     List<SeatSelection> selections, String paymentMethod,
                                     long comboTotal, Clock clock) {
         Objects.requireNonNull(customerId);
         Objects.requireNonNull(showtimeId);
+        Objects.requireNonNull(showtime);
         if (selections == null || selections.isEmpty())
             throw new IllegalArgumentException("At least one seat required");
         if (selections.size() > MAX_SEATS)
@@ -106,8 +104,7 @@ public class Booking extends AggregateRoot<BookingId> {
         b.id            = BookingId.generate();
         b.customerId    = customerId;
         b.showtimeId    = showtimeId;
-        b.cinemaId      = cinemaId;
-        b.movieId       = movieId;
+        b.showtime      = showtime;
         b.status        = BookingStatus.INITIATED;
         b.paymentMethod = paymentMethod;
         b.createdAt     = clock.instant();
@@ -125,11 +122,19 @@ public class Booking extends AggregateRoot<BookingId> {
     // ── Transitions ───────────────────────────────────────────────────────────
     /** Seats are held; item prices are replaced by the authoritative server-side prices. */
     public void markSeatsHeld(Map<SeatId, Money> serverPrices, Instant at) {
+        markSeatsHeld(serverPrices, Map.of(), at);
+    }
+
+    /** As above, and seat codes/categories from showtime-service replace the client-sent ones (they end up on tickets). */
+    public void markSeatsHeld(Map<SeatId, Money> serverPrices, Map<SeatId, SeatLabel> serverLabels, Instant at) {
         for (BookingItem item : items)
             if (!serverPrices.containsKey(item.getSeatId()))
                 throw new IllegalArgumentException("No server price for seat " + item.getSeatId());
         transition(BookingStatus.SEATS_HELD, at);
-        items.forEach(item -> item.reprice(serverPrices.get(item.getSeatId())));
+        items.forEach(item -> {
+            item.reprice(serverPrices.get(item.getSeatId()));
+            item.relabel(serverLabels.get(item.getSeatId()));
+        });
         this.subtotalValue    = items.stream().mapToLong(i -> i.getPrice().toLong()).sum();
         this.finalAmountValue = subtotalValue + comboTotalValue;
     }
@@ -161,7 +166,10 @@ public class Booking extends AggregateRoot<BookingId> {
     public void confirm(Instant at) {
         transition(BookingStatus.CONFIRMED, at);
         registerEvent(new BookingConfirmedEvent(UUID.randomUUID(), id, customerId, showtimeId,
-            getSeatIds(), getFinalAmount(), appliedVoucher, paymentMethod, at));
+            getSeatIds(), getFinalAmount(), appliedVoucher, paymentMethod, at,
+            showtime.movieTitle(), showtime.cinemaName(), showtime.screenName(), showtime.startTime(),
+            items.stream().map(i -> new BookingConfirmedEvent.ConfirmedSeat(
+                i.getSeatId(), i.getSeatCode(), i.getSeatCategory(), i.getPrice())).toList()));
     }
 
     public void cancel(String reason, Instant at) {
@@ -178,6 +186,26 @@ public class Booking extends AggregateRoot<BookingId> {
     }
 
     // ── Queries ───────────────────────────────────────────────────────────────
+    /**
+     * Couple seats are sold in pairs: columns 1-2, 3-4, ... of a row (F-19). Returns the codes of couple
+     * seats in this booking whose partner is not in it. Run after {@link #markSeatsHeld}, so the
+     * categories and codes are showtime-service's, not the client's.
+     */
+    public List<String> unpairedCoupleSeats() {
+        Set<String> codes = new HashSet<>();
+        items.forEach(i -> codes.add(i.getSeatCode()));
+        List<String> unpaired = new ArrayList<>();
+        for (BookingItem i : items) {
+            if (!"COUPLE".equals(i.getSeatCategory())) continue;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("^([A-Za-z]+)(\\d+)$").matcher(i.getSeatCode());
+            if (!m.matches()) { unpaired.add(i.getSeatCode()); continue; }
+            int col = Integer.parseInt(m.group(2));
+            String partner = m.group(1) + (col % 2 == 1 ? col + 1 : col - 1);
+            if (!codes.contains(partner)) unpaired.add(i.getSeatCode());
+        }
+        return unpaired;
+    }
+
     public boolean isExpired(Clock clock) { return Instant.now(clock).isAfter(expiresAt); }
     public boolean hasVoucher()          { return appliedVoucher != null; }
     public boolean isPaid()              { return paymentId != null; }
