@@ -84,6 +84,10 @@ public class Booking extends AggregateRoot<BookingId> {
 
     private static final int MAX_SEATS = 8;
     private static final Duration TTL   = Duration.ofMinutes(10);
+    /** The PSP session closes this long before the booking, so a last-second payment reaches us in time. */
+    private static final Duration PAYMENT_GRACE = Duration.ofMinutes(1);
+    /** Seats stay held this long after the booking expires: the expiry job runs every minute (B-45). */
+    private static final Duration SEAT_HOLD_MARGIN = Duration.ofMinutes(2);
 
     // ── Factory ──────────────────────────────────────────────────────────────
     public static Booking initiate(CustomerId customerId, ShowtimeId showtimeId,
@@ -204,6 +208,15 @@ public class Booking extends AggregateRoot<BookingId> {
             if (!codes.contains(partner)) unpaired.add(i.getSeatCode());
         }
         return unpaired;
+    }
+
+    /** When the payment session must close: before the booking expires, never after it (B-45). */
+    public Instant paymentDeadline() { return expiresAt.minus(PAYMENT_GRACE); }
+
+    /** Seat hold TTL from now, ending after the booking expires so seats are never freed under a live booking. */
+    public int seatHoldTtlSeconds(Clock clock) {
+        long seconds = Duration.between(clock.instant(), expiresAt.plus(SEAT_HOLD_MARGIN)).toSeconds();
+        return (int) Math.max(1, seconds);
     }
 
     public boolean isExpired(Clock clock) { return Instant.now(clock).isAfter(expiresAt); }

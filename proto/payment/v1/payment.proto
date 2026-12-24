@@ -21,6 +21,9 @@ message InitiatePaymentRequest {
   string return_url      = 6;
   string ip_address      = 7;
   string description     = 8;
+  // When the PSP session must close; booking derives it from its own expiry (B-45).
+  // Unset (older callers): payment-service applies its default.
+  google.protobuf.Timestamp expires_at = 9;
 }
 message InitiatePaymentResponse {
   oneof result {

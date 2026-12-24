@@ -8,6 +8,8 @@ export interface Payment {
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'REFUNDED' | 'PARTIALLY_REFUNDED'
   method: string
   paymentUrl?: string
+  /** When the checkout session closes (ISO instant), a minute before the booking expires. */
+  expiresAt?: string
 }
 
 export type MockOutcome = 'SUCCESS' | 'FAILED'

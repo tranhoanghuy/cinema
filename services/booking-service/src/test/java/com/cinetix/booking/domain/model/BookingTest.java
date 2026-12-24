@@ -85,6 +85,23 @@ class BookingTest {
     // ── Happy path ───────────────────────────────────────────────────────────
 
     @Test
+    void deadlines_paymentClosesBeforeTheBooking_andSeatsOutliveIt() {
+        // B-45: payment had 15 min against a 10 min booking, so a payment at minute 12 was refunded.
+        Booking booking = initiate(List.of(seat(SEAT_ID)), 0);
+
+        assertThat(booking.getExpiresAt()).isEqualTo(NOW.plusSeconds(600));
+        assertThat(booking.paymentDeadline()).isEqualTo(NOW.plusSeconds(540));
+        assertThat(booking.seatHoldTtlSeconds(CLOCK)).isEqualTo(720);
+    }
+
+    @Test
+    void seatHoldTtl_countsFromNow_notFromCreation() {
+        Booking booking = initiate(List.of(seat(SEAT_ID)), 0);
+
+        assertThat(booking.seatHoldTtlSeconds(Clock.fixed(NOW.plusSeconds(30), ZoneOffset.UTC))).isEqualTo(690);
+    }
+
+    @Test
     void happyPath_reachesConfirmed_andEmitsConfirmedEvent() {
         Booking booking = paymentPending(true);
 

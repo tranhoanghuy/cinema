@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 @Entity
@@ -71,7 +72,7 @@ public class Payment extends AggregateRoot<UUID> {
 
     public static Payment initiate(UUID bookingId, UUID customerId, long amount, String currency,
                                     PaymentMethod method, String pspProvider,
-                                    String paymentUrl, String idempotencyKey, int ttlMinutes) {
+                                    String paymentUrl, String idempotencyKey, Instant expiresAt) {
         var p = new Payment();
         p.bookingId      = bookingId;
         p.customerId     = customerId;
@@ -82,11 +83,14 @@ public class Payment extends AggregateRoot<UUID> {
         p.pspProvider    = pspProvider;
         p.paymentUrl     = paymentUrl;
         p.idempotencyKey = idempotencyKey;
-        p.expiresAt      = Instant.now().plusSeconds(ttlMinutes * 60L);
+        p.expiresAt      = Objects.requireNonNull(expiresAt, "expiresAt");
         p.createdAt      = Instant.now();
         p.updatedAt      = Instant.now();
         return p;
     }
+
+    /** The checkout session is closed: booking gave this deadline so no charge lands after the booking expired. */
+    public boolean isExpired(Instant now) { return now.isAfter(expiresAt); }
 
     public void complete(String pspTransactionId) {
         if (status != PaymentStatus.PENDING)

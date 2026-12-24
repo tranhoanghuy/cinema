@@ -31,7 +31,7 @@ class PaymentControllerOwnershipTest {
     void setUp() {
         PaymentApplicationService service = mock(PaymentApplicationService.class);
         Payment payment = Payment.initiate(bookingId, owner, 100_000, "VND",
-            com.cinetix.payment.domain.model.PaymentMethod.VNPAY, "mock", "http://psp", "key", 10);
+            com.cinetix.payment.domain.model.PaymentMethod.VNPAY, "mock", "http://psp", "key", java.time.Instant.now().plusSeconds(540));
         when(service.getById(paymentId)).thenReturn(payment);
         when(service.getByBookingId(bookingId)).thenReturn(payment);
         controller = new PaymentController(service);

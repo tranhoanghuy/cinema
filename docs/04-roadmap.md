@@ -78,7 +78,7 @@
 - [x] **G1.** *(Xong 2026-12-24 trên `fix/g1-outbox-at-least-once`; chưa chạy với RabbitMQ thật.)* Outbox: publisher confirm, không bỏ cuộc khi broker sập, alert cho event FAILED (B-41, B-42).
 - [ ] **G2.** Mock PSP tắt mặc định, bắt buộc có webhook secret ngoài môi trường dev (B-46). Làm cùng C6.
 - [ ] **G3.** Saga coi gRPC timeout là "chưa rõ kết quả" thay vì thất bại (B-43, B-44). Làm cùng D3, D4.
-- [ ] **G4.** Thống nhất thời hạn booking, giữ ghế và payment (B-45).
+- [x] **G4.** *(Xong 2026-12-24 trên `fix/g4-aligned-expiry`, spec `docs/superpowers/specs/2026-12-24-aligned-expiry-design.md`; chưa chạy end-to-end.)* Thống nhất thời hạn booking, giữ ghế và payment (B-45).
 - [ ] **G5.** Chịu tải: rate limit theo user, bỏ dòng nóng `available_seats`, connection pool, tách scheduler (B-47 đến B-50). Đo trước và sau bằng k6 (E5).
 
 ## Phase H: UI/UX ngang trang bán vé thật
