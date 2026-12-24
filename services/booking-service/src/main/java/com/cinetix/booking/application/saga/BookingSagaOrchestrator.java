@@ -275,7 +275,32 @@ public class BookingSagaOrchestrator {
      */
     @Transactional
     public void onPaymentTimeout(UUID bookingId) {
-        onPaymentFailed(bookingId, "Payment timed out");
+        closePaymentThenCompensate(bookingId, "Payment timed out");
+    }
+
+    /** The customer cancelled while the payment session was open (B-22). */
+    @Transactional
+    public void onCustomerCancel(UUID bookingId) {
+        closePaymentThenCompensate(bookingId, "Cancelled by customer");
+    }
+
+    /**
+     * Closes the payment session first, so the customer can no longer pay for a booking that is being
+     * cancelled. Best effort: if the payment already completed or payment-service is down, the booking
+     * is still cancelled and a later payment.completed is refunded by {@link #onPaymentConfirmed}.
+     */
+    private void closePaymentThenCompensate(UUID bookingId, String reason) {
+        Booking booking = bookingRepository.findById(BookingId.of(bookingId))
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
+        if (booking.getStatus() == BookingStatus.PAYMENT_PENDING && booking.getPaymentId() != null) {
+            try {
+                paymentPort.cancelPayment(booking.getPaymentId(), booking.getId(), reason);
+            } catch (Exception e) {
+                log.warn("Could not close payment {} of booking {} ({}); a late payment will be refunded: {}",
+                        booking.getPaymentId(), bookingId, reason, e.getMessage());
+            }
+        }
+        onPaymentFailed(bookingId, reason);
     }
 
     // ── Private helpers ──────────────────────────────────────────────────────

@@ -103,6 +103,23 @@ class MockCheckoutControllerTest {
     }
 
     @Test
+    void closedPayment_isRefused_andNoWebhookIsSent() {
+        // B-22: after the customer cancelled, the demo PSP page must not charge them.
+        signIn(owner);
+        Payment cancelled = Payment.initiate(UUID.randomUUID(), owner, 120_000, "VND",
+            PaymentMethod.VNPAY, "VNPAY", "/mock-psp", "key", Instant.now().plusSeconds(300));
+        cancelled.cancel("Cancelled by customer");
+        PaymentApplicationService service = mock(PaymentApplicationService.class);
+        when(service.getById(paymentId)).thenReturn(cancelled);
+        controller = new MockCheckoutController(service, signature, (b, h) -> { sentBody.set(b); return 200; }, mapper);
+
+        assertThatThrownBy(() -> controller.checkout(paymentId, Map.of("outcome", "SUCCESS")))
+            .isInstanceOf(BusinessException.class)
+            .satisfies(e -> assertThat(((BusinessException) e).getErrorCode()).isEqualTo("PAYMENT_CLOSED"));
+        assertThat(sentBody.get()).isNull();
+    }
+
+    @Test
     void otherCustomer_cannotPayForSomeoneElse() {
         signIn(UUID.randomUUID());
         assertThatThrownBy(() -> controller.checkout(paymentId, Map.of("outcome", "SUCCESS")))

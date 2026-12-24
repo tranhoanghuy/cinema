@@ -126,9 +126,10 @@ public class PaymentGrpcServiceImpl extends PaymentServiceGrpc.PaymentServiceImp
             observer.onCompleted();
         } catch (Exception e) {
             log.error("cancelPayment gRPC error: {}", e.getMessage(), e);
+            String code = e instanceof IllegalStateException ? "PAYMENT_NOT_PENDING" : "CANCEL_FAILED";
             observer.onNext(CancelPaymentResponse.newBuilder()
                 .setSuccess(false)
-                .setError(Error.newBuilder().setCode("CANCEL_FAILED").setMessage(e.getMessage()).build())
+                .setError(Error.newBuilder().setCode(code).setMessage(e.getMessage()).build())
                 .build());
             observer.onCompleted();
         }

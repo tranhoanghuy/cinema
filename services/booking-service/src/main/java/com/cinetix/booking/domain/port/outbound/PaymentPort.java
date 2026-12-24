@@ -12,6 +12,9 @@ public interface PaymentPort {
     PaymentResult initiatePayment(BookingId bookingId, CustomerId customerId,
                                    Money amount, String method, Instant expiresAt);
 
+    /** Closes a pending payment session (B-22). Throws if payment-service refuses or cannot be reached. */
+    void cancelPayment(PaymentId paymentId, BookingId bookingId, String reason);
+
     /** Refunds {@code amount} of a completed payment. Throws if the payment service rejects it. */
     void refundPayment(PaymentId paymentId, BookingId bookingId, Money amount, String reason);
 

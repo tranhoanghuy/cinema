@@ -144,7 +144,10 @@ public class PaymentApplicationService {
     public Payment cancelPayment(UUID paymentId, String reason) {
         Payment payment = paymentRepo.findById(paymentId)
             .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + paymentId));
-        payment.cancel(reason);
+        if (!payment.cancel(reason)) {
+            log.info("Payment {} already cancelled, ignoring repeated cancel", paymentId);
+            return payment;
+        }
         paymentRepo.save(payment);
 
         publisher.publishAll(List.of(new PaymentFailedEvent(

@@ -155,6 +155,24 @@ class PaymentWebhookTest {
         assertThat(created.getExpiresAt()).isBetween(before.plusSeconds(540), Instant.now().plusSeconds(540));
     }
 
+    @Test
+    void cancel_publishesOnce_evenWhenRepeated() {
+        // B-22: booking closes the session when the customer cancels; a retry must not emit a second event.
+        service.cancelPayment(paymentId, "Cancelled by customer");
+        service.cancelPayment(paymentId, "Cancelled by customer");
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.CANCELLED);
+        verify(publisher, times(1)).publishAll(any());
+    }
+
+    @Test
+    void successWebhook_afterCancel_isAConflict() {
+        service.cancelPayment(paymentId, "Cancelled by customer");
+
+        assertThatThrownBy(() -> service.handleWebhook(hook(Outcome.SUCCESS, AMOUNT)))
+            .isInstanceOf(PaymentStateConflictException.class);
+    }
+
     private PspWebhook hook(Outcome outcome, long amount) {
         return new PspWebhook(paymentId, outcome, amount, "tx-1", outcome == Outcome.FAILED ? "declined" : null);
     }

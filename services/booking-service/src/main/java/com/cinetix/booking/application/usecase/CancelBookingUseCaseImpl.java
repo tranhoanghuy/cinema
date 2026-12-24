@@ -50,9 +50,16 @@ public class CancelBookingUseCaseImpl implements CancelBookingUseCase {
 
         BookingStatus status = booking.getStatus();
 
-        // If payment is in-flight, delegate to the saga which handles refund + seat release
-        if (status == BookingStatus.PAYMENT_PENDING || status == BookingStatus.CONFIRMING) {
-            saga.onPaymentFailed(bookingId, "Cancelled by customer");
+        // The payment has been taken and seats are being confirmed: cancelling here released the seats
+        // without a refund. The customer can cancel once it settles.
+        if (status == BookingStatus.CONFIRMING) {
+            throw new BusinessException("BOOKING_CONFIRMING",
+                    "Đặt vé đang được xác nhận, vui lòng thử lại sau ít phút");
+        }
+
+        // Payment session open: the saga closes it (B-22), then releases seats and the voucher.
+        if (status == BookingStatus.PAYMENT_PENDING) {
+            saga.onCustomerCancel(bookingId);
             return;
         }
 

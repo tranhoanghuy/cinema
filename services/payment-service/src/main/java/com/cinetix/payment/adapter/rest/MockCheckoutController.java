@@ -6,6 +6,7 @@ import com.cinetix.payment.application.PaymentApplicationService;
 import com.cinetix.payment.application.PspWebhook;
 import com.cinetix.payment.application.PspWebhook.Outcome;
 import com.cinetix.payment.domain.model.Payment;
+import com.cinetix.payment.domain.model.PaymentStatus;
 import com.cinetix.payment.infrastructure.psp.WebhookSender;
 import com.cinetix.payment.infrastructure.psp.WebhookSignature;
 import com.cinetix.security.CurrentUser;
@@ -40,6 +41,10 @@ public class MockCheckoutController {
     public ResponseEntity<ApiResponse<Void>> checkout(@PathVariable UUID id, @RequestBody Map<String, String> body) {
         Payment payment = appService.getById(id);
         CurrentUser.requireOwnerOr(payment.getCustomerId(), "Payment");
+        if (payment.getStatus() != PaymentStatus.PENDING) {
+            // Cancelled with its booking (B-22), or already settled: the hosted page is closed.
+            throw new BusinessException("PAYMENT_CLOSED", "Phiên thanh toán đã đóng");
+        }
         if (payment.isExpired(Instant.now())) {
             // A real PSP closes its hosted page at the deadline booking gave (B-45).
             throw new BusinessException("PAYMENT_EXPIRED", "Phiên thanh toán đã hết hạn, vui lòng đặt vé lại");

@@ -109,12 +109,18 @@ public class Payment extends AggregateRoot<UUID> {
         this.updatedAt     = Instant.now();
     }
 
-    public void cancel(String reason) {
-        if (status == PaymentStatus.COMPLETED)
-            throw new IllegalStateException("Cannot cancel completed payment");
+    /**
+     * Closes a pending session. Returns false if it was already cancelled (a retried cancel); refuses any
+     * other state, since a completed payment must be refunded, not cancelled.
+     */
+    public boolean cancel(String reason) {
+        if (status == PaymentStatus.CANCELLED) return false;
+        if (status != PaymentStatus.PENDING)
+            throw new IllegalStateException("Cannot cancel payment in status: " + status);
         this.status        = PaymentStatus.CANCELLED;
         this.failureReason = reason;
         this.updatedAt     = Instant.now();
+        return true;
     }
 
     @Override public UUID getId() { return id; }
