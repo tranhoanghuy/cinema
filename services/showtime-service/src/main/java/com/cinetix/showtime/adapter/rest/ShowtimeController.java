@@ -4,7 +4,6 @@ import com.cinetix.common.web.ApiResponse;
 import com.cinetix.showtime.application.ShowtimeApplicationService;
 import com.cinetix.showtime.domain.model.SeatCategory;
 import com.cinetix.showtime.domain.model.Showtime;
-import com.cinetix.showtime.infrastructure.persistence.ShowtimeJpaRepository;
 import com.cinetix.showtime.domain.model.valueobject.ShowtimeId;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -21,7 +20,6 @@ import java.util.UUID;
 public class ShowtimeController {
 
     private final ShowtimeApplicationService appService;
-    private final ShowtimeJpaRepository      showtimeRepo;
 
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<ShowtimeDto>> getById(@PathVariable("id") UUID id) {
@@ -30,8 +28,10 @@ public class ShowtimeController {
     }
 
     @GetMapping
-    public ResponseEntity<ApiResponse<List<ShowtimeDto>>> listOnSale() {
-        List<Showtime> list = showtimeRepo.findOnSaleFrom(Instant.now());
+    public ResponseEntity<ApiResponse<List<ShowtimeDto>>> listOnSale(
+            @RequestParam(name = "movieId", required = false) UUID movieId,
+            @RequestParam(name = "cinemaId", required = false) UUID cinemaId) {
+        List<Showtime> list = appService.listOnSale(movieId, cinemaId, Instant.now());
         return ResponseEntity.ok(ApiResponse.success(list.stream().map(this::toDto).toList()));
     }
 
