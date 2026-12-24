@@ -122,6 +122,7 @@
           </button>
         </div>
 
+        <p v-if="voucherApplied && applyingVoucher" class="text-gray-400 text-xs">Đang tính lại giảm giá…</p>
         <p v-if="voucherError" class="text-red-400 text-xs flex items-center gap-1">
           <span>⚠</span> {{ voucherError }}
         </p>
@@ -179,7 +180,7 @@
           </div>
         </div>
 
-        <button @click="submitBooking" :disabled="submitting || !paymentMethod"
+        <button @click="submitBooking" :disabled="submitting || applyingVoucher || !paymentMethod"
                 class="btn-primary w-full py-3.5 text-base font-semibold">
           <span v-if="submitting" class="flex items-center justify-center gap-2">
             <span class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -201,6 +202,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { paymentTarget } from '@/domain/paymentRedirect'
+import { useVoucher } from '@/composables/useVoucher'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import 'dayjs/locale/vi'
@@ -261,11 +263,17 @@ const selectedCombos = computed(() =>
 )
 
 // ── Voucher state ─────────────────────────────────────────────────────────
-const voucherCode    = ref('')
-const voucherApplied = ref(false)
-const applyingVoucher = ref(false)
-const voucherError   = ref('')
-const discount       = ref(0)
+// The discount is re-checked whenever the pre-discount total changes (combos), so the page
+// never shows a figure the server would not charge.
+const orderTotal = computed(() => bookingStore.totalPrice + comboTotal.value)
+const voucher = useVoucher((code, amount) => promotionApi.validateVoucher({
+  code,
+  amount,
+  cinemaId: bookingStore.showtime?.cinemaId,
+  movieId:  bookingStore.showtime?.movieId
+}), orderTotal)
+const { code: voucherCode, applied: voucherApplied, checking: applyingVoucher,
+        error: voucherError, discount } = voucher
 
 // ── Payment method ────────────────────────────────────────────────────────
 const paymentMethod = ref('VNPAY')
@@ -278,9 +286,7 @@ const paymentMethods = [
 ]
 
 // ── Grand total ───────────────────────────────────────────────────────────
-const grandTotal = computed(() =>
-  bookingStore.totalPrice + comboTotal.value - discount.value
-)
+const grandTotal = computed(() => orderTotal.value - discount.value)
 
 // ── Submit state ──────────────────────────────────────────────────────────
 const submitting  = ref(false)
@@ -308,41 +314,19 @@ onMounted(async () => {
 
 // ── Voucher ───────────────────────────────────────────────────────────────
 async function applyVoucher(): Promise<void> {
-  const code = voucherCode.value.trim()
-  if (!code || !bookingStore.showtime) return
-  applyingVoucher.value = true
-  voucherError.value = ''
-  try {
-    const result = await promotionApi.validateVoucher({
-      code,
-      amount:   bookingStore.totalPrice + comboTotal.value,   // before any discount
-      cinemaId: bookingStore.showtime.cinemaId,
-      movieId:  bookingStore.showtime.movieId
-    })
-    if (result.valid) {
-      discount.value = result.discount
-      voucherApplied.value = true
-      toast.success(
-        discount.value > 0
-          ? `Áp dụng thành công! Giảm ${formatPrice(discount.value)}`
-          : 'Mã hợp lệ, sẽ được áp dụng khi thanh toán'
-      )
-    } else {
-      voucherError.value = result.message || 'Mã giảm giá không hợp lệ'
-    }
-  } catch (e) {
-    // Never accept a code we could not check: the old fallback let any string through (F-01).
-    voucherError.value = `Không kiểm tra được mã: ${(e as Error).message}`
-  } finally {
-    applyingVoucher.value = false
+  if (!bookingStore.showtime) return
+  await voucher.apply()
+  if (voucherApplied.value) {
+    toast.success(
+      discount.value > 0
+        ? `Áp dụng thành công! Giảm ${formatPrice(discount.value)}`
+        : 'Mã hợp lệ, sẽ được áp dụng khi thanh toán'
+    )
   }
 }
 
 function removeVoucher(): void {
-  voucherCode.value    = ''
-  voucherApplied.value = false
-  voucherError.value   = ''
-  discount.value       = 0
+  voucher.remove()
 }
 
 // ── Submit ────────────────────────────────────────────────────────────────

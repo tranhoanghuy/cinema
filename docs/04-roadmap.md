@@ -84,7 +84,7 @@
 ## Phase H: UI/UX ngang trang bán vé thật
 
 - [x] **H1.** Vé dùng được (F-14, F-15, F-16, D1). *Xong 2026-12-24 trên `fix/ux-tickets-checkout`; email khách trong notification vẫn là placeholder. Chưa chạy end-to-end.*
-- [x] **H2.** Không chặn khách mua: sơ đồ ghế trên mobile, voucher, giữ lựa chọn khi F5/Back, lọc suất theo rạp, ghế đôi theo cặp, đi thẳng tới thanh toán (F-17, F-01, F-02, F-07, F-18, F-11, F-19, F-20). *Xong 2026-12-24 trên `fix/ux-tickets-checkout`. Chưa chạy end-to-end; F-17 chưa kiểm tra lại ở 390px.*
+- [x] **H2.** Không chặn khách mua: sơ đồ ghế trên mobile, voucher, giữ lựa chọn khi F5/Back, lọc suất theo rạp, ghế đôi theo cặp, đi thẳng tới thanh toán (F-17, F-01, F-02, F-07, F-18, F-11, F-19, F-20). *Xong 2026-12-24 trên `fix/ux-tickets-checkout`. Reviewer đã kiểm tra trên trình duyệt với API giả lập; chưa chạy với BE thật.*
 - [ ] **H3.** Hồ sơ, nhãn tuổi, đồng hồ giữ ghế ở checkout, accessibility (F-21 đến F-24).
 - [ ] **H4.** (Tùy thời gian) Trailer, lọc thành phố, đặt vé nhanh, phụ đề/lồng tiếng, xác nhận độ tuổi T16/T18, QR toàn màn hình, xem sơ đồ ghế không cần đăng nhập.
 

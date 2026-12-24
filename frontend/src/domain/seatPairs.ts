@@ -28,6 +28,10 @@ export function pairToggle(seat: SeatStatus, seats: SeatStatus[], selected: Set<
   if (selected.has(seat.seatId)) {
     return { add: [], remove: group.filter(s => selected.has(s.seatId)).map(s => s.seatId) }
   }
+  if (seat.category === 'COUPLE' && !partner) {
+    // e.g. the last couple seat of a row with an odd number of columns; booking-service rejects it.
+    return { error: `Ghế đôi ${seat.seatCode} không có ghế cặp nên không bán lẻ được` }
+  }
   if (partner && partner.status !== 'AVAILABLE' && !selected.has(partner.seatId)) {
     return { error: `Ghế đôi ${seat.seatCode} phải mua cùng ${partner.seatCode}, nhưng ${partner.seatCode} đã có người giữ` }
   }

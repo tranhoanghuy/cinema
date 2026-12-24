@@ -30,6 +30,11 @@ describe('couple seat pairs (F-19)', () => {
     expect(pairToggle(row[2], row, new Set())).toEqual({ error: 'Ghế đôi H3 phải mua cùng H4, nhưng H4 đã có người giữ' })
   })
 
+  it('a couple seat with no partner in its row cannot be bought (server would reject it)', () => {
+    const oddRow = [seat('K1'), seat('K2'), seat('K3')]
+    expect(pairToggle(oddRow[2], oddRow, new Set())).toEqual({ error: 'Ghế đôi K3 không có ghế cặp nên không bán lẻ được' })
+  })
+
   it('standard seats toggle alone', () => {
     expect(pairToggle(row[4], row, new Set())).toEqual({ add: ['a1'], remove: [] })
     expect(pairToggle(row[4], row, new Set(['a1']))).toEqual({ add: [], remove: ['a1'] })
