@@ -46,10 +46,13 @@ class OutboxEventPublisherTest {
         String routingKey;
         RuntimeException failWith;
         BrokerReply reply = BrokerReply.ACK;
+        int sendAttempts;
+        int failAfter;
 
         @Override
         public void send(String exchange, String routingKey, Message message, CorrelationData correlationData) {
-            if (failWith != null) throw failWith;
+            sendAttempts++;
+            if (failWith != null && sendAttempts > failAfter) throw failWith;
             this.exchange = exchange;
             this.routingKey = routingKey;
             sent.add(message);
@@ -77,7 +80,7 @@ class OutboxEventPublisherTest {
     static final Instant NOW = Instant.parse("2026-12-19T10:00:00Z");
 
     final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
-    final OutboxProperties props = new OutboxProperties("cinetix.events", 100, 10, 1_000, 60_000, 50);
+    final OutboxProperties props = new OutboxProperties("cinetix.events", 100, 10, 1_000, 60_000, 50, List.of("sample.events."));
     OutboxJpaRepository repo;
     CapturingRabbitTemplate rabbit;
     OutboxEventPublisher publisher;
@@ -203,7 +206,8 @@ class OutboxEventPublisherTest {
     }
 
     @Test
-    void relay_unroutableEvent_isProcessed_notRetriedForever() {
+    void relay_unroutableEvent_ofATypeNobodyNeedsYet_isProcessed() {
+        // Allowed by cinetix.outbox.unrouted-ok-prefixes (sample.events. here): retrying would clog the outbox.
         OutboxEvent event = pending(0);
         when(repo.findPendingBatch(anyInt())).thenReturn(List.of(event));
         rabbit.reply = BrokerReply.RETURN_THEN_ACK;
@@ -212,6 +216,51 @@ class OutboxEventPublisherTest {
 
         verify(repo).markProcessed(event.getId(), NOW);
         verify(repo, never()).scheduleRetry(any(), any(), any());
+    }
+
+    @Test
+    void relay_unroutableEvent_ofAnyOtherType_isRetried() {
+        // NO_ROUTE for payment.events.* means the consumer's queue is not declared yet (fresh broker,
+        // rebuilt vhost): dropping it would lose a payment.
+        OutboxEvent event = pending(0, "payment.events.completed.v1", objectMapper.createObjectNode());
+        when(repo.findPendingBatch(anyInt())).thenReturn(List.of(event));
+        rabbit.reply = BrokerReply.RETURN_THEN_ACK;
+
+        publisher.relay();
+
+        verify(repo).scheduleRetry(eq(event.getId()), any(), eq(NOW.plusMillis(1_000)));
+        verify(repo, never()).markProcessed(any(), any());
+    }
+
+    @Test
+    void relay_stopsTheBatchOnTheFirstConnectionFailure() {
+        // Each send to an unreachable broker can block for the connection timeout while row locks are held.
+        OutboxEvent first = pending(0);
+        OutboxEvent second = pending(0);
+        OutboxEvent third = pending(0);
+        when(repo.findPendingBatch(anyInt())).thenReturn(List.of(first, second, third));
+        rabbit.failWith = new AmqpConnectException(new ConnectException("broker down"));
+
+        publisher.relay();
+
+        assertThat(rabbit.sendAttempts).isEqualTo(1);
+        verify(repo).scheduleRetry(eq(first.getId()), any(), any());
+        verify(repo, never()).scheduleRetry(eq(second.getId()), any(), any());
+        verify(repo, never()).scheduleRetry(eq(third.getId()), any(), any());
+    }
+
+    @Test
+    void relay_stillWaitsForConfirmsOfEventsSentBeforeTheConnectionFailed() {
+        OutboxEvent sent = pending(0);
+        OutboxEvent failed = pending(0);
+        when(repo.findPendingBatch(anyInt())).thenReturn(List.of(sent, failed));
+        rabbit.failAfter = 1;
+        rabbit.failWith = new AmqpConnectException(new ConnectException("broker down"));
+
+        publisher.relay();
+
+        verify(repo).markProcessed(sent.getId(), NOW);
+        verify(repo).scheduleRetry(eq(failed.getId()), any(), any());
     }
 
     @Test

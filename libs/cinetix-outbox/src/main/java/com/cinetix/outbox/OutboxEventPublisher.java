@@ -8,6 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageBuilder;
+import org.springframework.amqp.AmqpConnectException;
+import org.springframework.amqp.AmqpIOException;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -80,6 +82,11 @@ public class OutboxEventPublisher {
             try {
                 rabbitTemplate.send(props.exchange(), event.getEventType(), message, correlation);
                 inFlight.add(new InFlight(event, correlation));
+            } catch (AmqpConnectException | AmqpIOException e) {
+                // The broker is unreachable: every further send would block for the connection timeout
+                // while this transaction holds the batch's row locks. The rest stay PENDING for the next poll.
+                scheduleRetry(event, "send failed: " + e.getMessage());
+                break;
             } catch (Exception e) {
                 scheduleRetry(event, "send failed: " + e.getMessage());
             }
@@ -101,10 +108,15 @@ public class OutboxEventPublisher {
                 return;
             }
             if (f.correlation().getReturned() != null) {
-                // No queue is bound for this routing key (yet). Not a delivery failure of the outbox:
-                // retrying would keep the event stuck forever, so record it and move on.
-                log.warn("Outbox event {} ({}) was unroutable: {}", event.getId(), event.getEventType(),
-                    f.correlation().getReturned().getReplyText());
+                String replyText = f.correlation().getReturned().getReplyText();
+                if (!props.mayBeUnrouted(event.getEventType())) {
+                    // The consumer's queue is not declared (yet): a fresh broker or rebuilt vhost where the
+                    // publisher started first. Dropping the event here would lose it.
+                    scheduleRetry(event, "unroutable: " + replyText);
+                    return;
+                }
+                log.warn("Outbox event {} ({}) had no queue bound, allowed for this type: {}",
+                    event.getId(), event.getEventType(), replyText);
             }
             outboxRepo.markProcessed(event.getId(), clock.instant());
         } catch (TimeoutException e) {

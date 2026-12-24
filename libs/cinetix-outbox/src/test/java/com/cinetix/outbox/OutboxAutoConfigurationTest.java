@@ -60,6 +60,7 @@ class OutboxAutoConfigurationTest {
             assertThat(props.batchSize()).isEqualTo(100);
             assertThat(props.alertAfterRetries()).isEqualTo(10);
             assertThat(props.confirmTimeoutMs()).isEqualTo(5_000);
+            assertThat(props.unroutedOkPrefixes()).isEmpty();
             assertThat(props.baseBackoffMs()).isEqualTo(1_000);
             assertThat(props.maxBackoffMs()).isEqualTo(60_000);
         });
@@ -68,8 +69,10 @@ class OutboxAutoConfigurationTest {
     @Test
     void bindsOverriddenProperties() {
         runner.withUserConfiguration(RabbitAndJackson.class, OutboxRepository.class)
-            .withPropertyValues("cinetix.outbox.batch-size=10", "cinetix.outbox.base-backoff-ms=250")
+            .withPropertyValues("cinetix.outbox.batch-size=10", "cinetix.outbox.base-backoff-ms=250",
+                "cinetix.outbox.unrouted-ok-prefixes=showtime.events.")
             .run(ctx -> {
+                assertThat(ctx.getBean(OutboxProperties.class).unroutedOkPrefixes()).containsExactly("showtime.events.");
                 assertThat(ctx.getBean(OutboxProperties.class).batchSize()).isEqualTo(10);
                 assertThat(ctx.getBean(OutboxProperties.class).baseBackoffMs()).isEqualTo(250);
             });

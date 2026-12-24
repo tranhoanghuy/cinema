@@ -22,6 +22,8 @@ public class OutboxEnvironmentDefaults implements EnvironmentPostProcessor {
         environment.getPropertySources().addLast(new MapPropertySource(SOURCE_NAME, Map.of(
             "spring.rabbitmq.publisher-confirm-type", "correlated",
             "spring.rabbitmq.publisher-returns", "true",
-            "spring.rabbitmq.template.mandatory", "true")));
+            "spring.rabbitmq.template.mandatory", "true",
+            // amqp-client's default is 60 s: a black-holed broker would hold the relay's row locks that long.
+            "spring.rabbitmq.connection-timeout", "5s")));
     }
 }

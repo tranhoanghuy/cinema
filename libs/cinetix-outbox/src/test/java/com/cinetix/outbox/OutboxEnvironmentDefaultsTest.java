@@ -23,6 +23,8 @@ class OutboxEnvironmentDefaultsTest {
         assertThat(env.getProperty("spring.rabbitmq.publisher-confirm-type")).isEqualTo("correlated");
         assertThat(env.getProperty("spring.rabbitmq.publisher-returns")).isEqualTo("true");
         assertThat(env.getProperty("spring.rabbitmq.template.mandatory")).isEqualTo("true");
+        // amqp-client waits 60 s by default; a black-holed broker would hold the relay's row locks that long.
+        assertThat(env.getProperty("spring.rabbitmq.connection-timeout")).isEqualTo("5s");
     }
 
     @Test
