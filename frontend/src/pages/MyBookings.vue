@@ -22,9 +22,7 @@
         <div class="flex items-start justify-between gap-3">
           <div class="space-y-1 flex-1 min-w-0">
             <p class="font-semibold line-clamp-1">{{ b.movieTitle || 'Phim' }}</p>
-            <p class="text-sm text-gray-400">
-              {{ b.cinemaName }} · {{ dayjs(b.showtimeStart).format('HH:mm DD/MM/YYYY') }}
-            </p>
+            <p v-if="showtimeLine(b)" class="text-sm text-gray-400">{{ showtimeLine(b) }}</p>
             <p class="text-xs text-gray-500">
               {{ b.seats?.map(s => s.seatCode ?? s).join(', ') }}  ·  {{ b.seats?.length ?? b.itemCount }} ghế
             </p>
@@ -88,13 +86,13 @@
 
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue'
-import dayjs from 'dayjs'
 import { bookingApi } from '@/api/bookings'
 import Modal          from '@/components/common/Modal.vue'
 import Spinner        from '@/components/common/Spinner.vue'
 import { useToast }   from '@/composables/useToast'
 import type { Booking, BookingStatus, PagedResponse } from '@/types'
 import { inProgress } from '@/domain/bookingStatus'
+import { showtimeLine } from '@/domain/bookingDisplay'
 
 const toast = useToast()
 

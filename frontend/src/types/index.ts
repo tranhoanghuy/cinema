@@ -84,20 +84,25 @@ export interface PagedResponse<T> {
   number: number
 }
 
-export type TicketStatus = 'ISSUED' | 'USED' | 'EXPIRED' | 'VOIDED'
+/** Mirrors com.cinetix.ticket.domain.model.TicketStatus. */
+export type TicketStatus = 'ACTIVE' | 'USED' | 'CANCELLED' | 'EXPIRED'
 
+/** Shape of the ticket-service Ticket entity as serialized by GET /tickets/my. */
 export interface Ticket {
   id: string
   bookingId: string
+  seatCode: string
   movieTitle: string
   cinemaName: string
   screenName: string
-  seatCode: string
   showtimeStart: string
-  serialNumber: string
-  qrCodeBase64?: string
+  /** Base64 PNG of the QR image. */
+  qrCode?: string
   status: TicketStatus
   unitPrice: number
+  currency?: string
+  issuedAt?: string
+  usedAt?: string
 }
 
 export interface Cinema {
