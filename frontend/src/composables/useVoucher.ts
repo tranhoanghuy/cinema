@@ -1,4 +1,4 @@
-import { ref, watch, type Ref } from 'vue'
+import { getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue'
 
 export interface VoucherCheck { valid: boolean; discount: number; message?: string }
 export type ValidateVoucher = (code: string, amount: number) => Promise<VoucherCheck>
@@ -33,10 +33,14 @@ export function useVoucher(validate: ValidateVoucher, baseAmount: Ref<number>, d
 
   async function check(trimmed: string, recheck: boolean): Promise<void> {
     const mine = ++generation
+    const sent = baseAmount.value
     checking.value = true
     try {
-      const result = await validate(trimmed, baseAmount.value)
+      const result = await validate(trimmed, sent)
       if (mine !== generation) return
+      // The total moved while we waited (e.g. a combo added during the first apply, when the
+      // watcher does not fire yet): this answer is for an old amount, so ask again.
+      if (baseAmount.value !== sent) return await check(trimmed, recheck)
       if (result.valid) {
         applied.value  = true
         discount.value = result.discount
@@ -81,6 +85,10 @@ export function useVoucher(validate: ValidateVoucher, baseAmount: Ref<number>, d
       if (mine === generation) void check(code.value.trim(), true)
     }, debounceMs)
   })
+
+  // Leaving checkout (e.g. bookingStore.reset() after booking zeroes the total) must not fire
+  // one more validate in the background.
+  if (getCurrentScope()) onScopeDispose(cancelPending)
 
   return { code, applied, checking, error, discount, apply, remove }
 }

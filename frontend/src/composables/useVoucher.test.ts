@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
 import { useVoucher, type VoucherCheck } from './useVoucher'
 
 /** A validate() whose answers the test releases by hand, to control response order. */
@@ -104,6 +104,46 @@ describe('useVoucher (discount follows the order total)', () => {
     expect(v.applied.value).toBe(false)
     expect(v.discount.value).toBe(0)
     expect(v.checking.value).toBe(false)
+  })
+
+  it('a total change while the first apply is still in flight is not lost', async () => {
+    const base = ref(520_000)
+    const { fn, calls } = controllableValidate()
+    const v = useVoucher(fn, base, 300)
+    v.code.value = 'TEN'
+
+    const applying = v.apply()
+    base.value = 599_000                    // combo added before the first answer
+    await settle(); vi.advanceTimersByTime(300); await settle()
+    calls[0].resolve(tenPercent(520_000))  // answer for the old total
+    await settle()
+
+    expect(v.checking.value).toBe(true)     // still not a current figure
+    expect(calls.at(-1)!.amount).toBe(599_000)
+    calls.at(-1)!.resolve(tenPercent(599_000))
+    await applying
+    await settle()
+
+    expect(v.discount.value).toBe(59_900)
+    expect(v.checking.value).toBe(false)
+  })
+
+  it('stops pending checks when the owning component goes away', async () => {
+    const base = ref(500_000)
+    const { fn, calls } = controllableValidate()
+    const scope = effectScope()
+    const v = scope.run(() => useVoucher(fn, base, 300))!
+    v.code.value = 'TEN'
+    const applying = v.apply()
+    calls[0].resolve(tenPercent(500_000))
+    await applying
+
+    base.value = 0                          // bookingStore.reset() after a successful booking
+    await settle()
+    scope.stop()
+    vi.advanceTimersByTime(300); await settle()
+
+    expect(calls).toHaveLength(1)
   })
 
   it('does nothing on total changes while no code is applied', async () => {
