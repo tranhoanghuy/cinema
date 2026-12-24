@@ -55,7 +55,7 @@
 
 ## Phase D: Hoàn thiện nghiệp vụ (~1 tuần)
 
-- [ ] **D1.** Ticket và notification lấy metadata thật: thêm `movieTitle`, `cinemaName`, `screenName`, `seatCodes`, `startTime` vào `BookingConfirmedEvent` (event-carried state transfer). Cách này tốt hơn gọi gRPC ngược lại (B-17).
+- [x] **D1.** *(Xong cùng H1, `3c1b013`; còn email khách.)* Ticket và notification lấy metadata thật: thêm `movieTitle`, `cinemaName`, `screenName`, `seatCodes`, `startTime` vào `BookingConfirmedEvent` (event-carried state transfer). Cách này tốt hơn gọi gRPC ngược lại (B-17).
 - [ ] **D2.** **CQRS thật:** projector consume booking events và cập nhật `booking_read_model`; `GET /bookings/my` đọc từ read model.
 - [ ] **D3.** Saga recovery: job quét `saga_states` bị kẹt quá N phút, retry hoặc compensate. Expiry job quét cả `SEATS_HELD`/`VOUCHER_APPLIED` (B-18).
 - [ ] **D4.** Bỏ việc gọi gRPC trong DB transaction: tách thành các transaction nhỏ theo từng bước, mỗi bước lưu saga state (B-19).
@@ -83,8 +83,8 @@
 
 ## Phase H: UI/UX ngang trang bán vé thật
 
-- [ ] **H1.** Vé dùng được (F-14, F-15, F-16, D1). *Đã giao Dev 2026-12-24.*
-- [ ] **H2.** Không chặn khách mua: sơ đồ ghế trên mobile, voucher, giữ lựa chọn khi F5/Back, lọc suất theo rạp, ghế đôi theo cặp, đi thẳng tới thanh toán (F-17, F-01, F-02, F-07, F-18, F-11, F-19, F-20). *Đã giao Dev 2026-12-24.*
+- [x] **H1.** Vé dùng được (F-14, F-15, F-16, D1). *Xong 2026-12-24 trên `fix/ux-tickets-checkout`; email khách trong notification vẫn là placeholder. Chưa chạy end-to-end.*
+- [x] **H2.** Không chặn khách mua: sơ đồ ghế trên mobile, voucher, giữ lựa chọn khi F5/Back, lọc suất theo rạp, ghế đôi theo cặp, đi thẳng tới thanh toán (F-17, F-01, F-02, F-07, F-18, F-11, F-19, F-20). *Xong 2026-12-24 trên `fix/ux-tickets-checkout`. Chưa chạy end-to-end; F-17 chưa kiểm tra lại ở 390px.*
 - [ ] **H3.** Hồ sơ, nhãn tuổi, đồng hồ giữ ghế ở checkout, accessibility (F-21 đến F-24).
 - [ ] **H4.** (Tùy thời gian) Trailer, lọc thành phố, đặt vé nhanh, phụ đề/lồng tiếng, xác nhận độ tuổi T16/T18, QR toàn màn hình, xem sơ đồ ghế không cần đăng nhập.
 
