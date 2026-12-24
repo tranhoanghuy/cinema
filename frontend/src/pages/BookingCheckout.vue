@@ -200,6 +200,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { paymentTarget } from '@/domain/paymentRedirect'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import 'dayjs/locale/vi'
@@ -352,8 +353,6 @@ async function submitBooking(): Promise<void> {
   try {
     const payload = {
       showtimeId:    bookingStore.showtime.id,
-      cinemaId:      bookingStore.showtime.cinemaId,
-      movieId:       bookingStore.showtime.movieId,
       seats:         bookingStore.selectedList.map(s => ({
         seatId:   s.seatId,
         seatCode: s.seatCode,
@@ -367,8 +366,18 @@ async function submitBooking(): Promise<void> {
 
     const booking = await bookingApi.create(payload)
     bookingStore.reset()
-    toast.success('Đặt vé thành công!')
-    router.push({ name: 'BookingConfirmation', params: { id: booking.bookingId } })
+    // Not booked yet: seats are held until payment (F-20). Go straight to paying; the
+    // confirmation page keeps a pay button as the way back.
+    const target = paymentTarget(booking.paymentUrl)
+    toast.success('Đã giữ ghế. Vui lòng thanh toán để hoàn tất đặt vé.')
+    if (target?.kind === 'route') {
+      await router.replace({ name: 'BookingConfirmation', params: { id: booking.bookingId } })
+      router.push(target.path)
+    } else if (target?.kind === 'external') {
+      window.location.assign(target.url)
+    } else {
+      router.push({ name: 'BookingConfirmation', params: { id: booking.bookingId } })
+    }
   } catch (e) {
     submitError.value = (e as Error).message
     toast.error((e as Error).message)

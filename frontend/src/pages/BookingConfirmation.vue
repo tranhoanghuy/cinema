@@ -53,10 +53,10 @@
       <div v-if="booking.paymentUrl && awaitingPayment(booking.status)" class="card p-4 space-y-3">
         <p class="text-sm text-gray-400">Nhấn nút bên dưới để thanh toán</p>
         <!-- An in-app path (the mock PSP) stays in this tab so it can return here; a real PSP opens in a new one. -->
-        <RouterLink v-if="booking.paymentUrl.startsWith('/')" :to="booking.paymentUrl" class="btn-primary w-full">
+        <RouterLink v-if="payTarget?.kind === 'route'" :to="payTarget.path" class="btn-primary w-full">
           Thanh toán ngay →
         </RouterLink>
-        <a v-else :href="booking.paymentUrl" target="_blank" rel="noopener" class="btn-primary w-full">
+        <a v-else-if="payTarget?.kind === 'external'" :href="payTarget.url" rel="noopener" class="btn-primary w-full">
           Thanh toán ngay →
         </a>
       </div>
@@ -87,9 +87,11 @@ import { useCountdown } from '@/composables/useCountdown'
 import Spinner from '@/components/common/Spinner.vue'
 import type { Booking, BookingStatus } from '@/types'
 import { awaitingPayment, inProgress } from '@/domain/bookingStatus'
+import { paymentTarget } from '@/domain/paymentRedirect'
 
 const route   = useRoute()
 const booking = ref<Booking | null>(null)
+const payTarget = computed(() => paymentTarget(booking.value?.paymentUrl))
 const loading = ref(true)
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
