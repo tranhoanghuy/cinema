@@ -8,7 +8,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -26,24 +25,6 @@ public class PaymentController {
     @GetMapping("/booking/{bookingId}")
     public ResponseEntity<ApiResponse<PaymentDto>> getByBooking(@PathVariable UUID bookingId) {
         return ResponseEntity.ok(ApiResponse.success(toDto(owned(appService.getByBookingId(bookingId)))));
-    }
-
-    /** PSP webhook callback - mark payment as completed */
-    @PostMapping("/{id}/confirm")
-    public ResponseEntity<ApiResponse<PaymentDto>> confirm(
-        @PathVariable UUID id,
-        @RequestBody Map<String, String> body) {
-        String pspTxId = body.getOrDefault("pspTransactionId", "UNKNOWN");
-        return ResponseEntity.ok(ApiResponse.success(toDto(appService.confirmPayment(id, pspTxId))));
-    }
-
-    /** PSP webhook callback - mark payment as failed */
-    @PostMapping("/{id}/fail")
-    public ResponseEntity<ApiResponse<PaymentDto>> fail(
-        @PathVariable UUID id,
-        @RequestBody Map<String, String> body) {
-        String reason = body.getOrDefault("reason", "Payment failed");
-        return ResponseEntity.ok(ApiResponse.success(toDto(appService.failPayment(id, reason))));
     }
 
     private static Payment owned(Payment p) {

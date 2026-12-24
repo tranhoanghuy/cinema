@@ -59,6 +59,21 @@ management:
 cinetix:
   outbox:
     relay-interval-ms: 500
+  security:
+    public-paths:
+      # Authenticated by the PSP's HMAC signature instead of a JWT.
+      - "POST /api/v1/payments/webhook"
+  payment:
+    # Where the customer pays. A real PSP returns its own hosted URL; here it is the FE mock PSP page.
+    checkout-url: ${PAYMENT_CHECKOUT_URL:/mock-psp/booking/{bookingId}}
+    webhook:
+      # Dev-only default. Override with PSP_WEBHOOK_SECRET everywhere else (C6 moves it to .env).
+      secret: ${PSP_WEBHOOK_SECRET:dev-only-psp-webhook-secret}
+      tolerance: 5m
+    mock-psp:
+      # This project has no real PSP, so the demo checkout is on by default. Set false in a real deployment.
+      enabled: ${MOCK_PSP_ENABLED:true}
+      webhook-url: http://localhost:${server.port}/api/v1/payments/webhook
 
 logging:
   pattern:
